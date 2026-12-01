@@ -1,0 +1,16 @@
+# Environment configuration
+python-dotenv
+
+# LLM integration
+openai
+
+# HTTP API requests
+requests
+
+# Data processing and analysis
+pandas
+numpy
+
+# Backend API
+fastapi
+uvicorn[standard]
