@@ -204,3 +204,44 @@ The following technologies are candidates for the implementation:
 - **Evaluation:** Python-based evaluation runner
 
 The agent framework will be selected after evaluating suitable options based on tool integration, execution control, state management, and implementation complexity.
+
+## 9. Setup and Run (Tuesday — Raw Agent Loop)
+
+The current implementation is a framework-free agent loop with two mutual fund tools (`search_mutual_funds`, `get_mutual_fund_nav`). See `DECISIONS.md` (2026-12-02) for details.
+
+### Prerequisites
+
+- Python 3.11+
+- The subAPI gateway (separate project) running locally. It exposes Claude through an OpenAI-compatible API at `http://127.0.0.1:8787/v1`. Start it from its own directory:
+
+  ```bash
+  npm run doctor   # optional: checks that the Claude CLI is installed and logged in
+  npm start
+  ```
+
+### Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env   # adjust OPENAI_BASE_URL / OPENAI_MODEL if needed
+```
+
+### Run
+
+```bash
+.venv/bin/python backend/src/main.py "What is the latest NAV of HDFC Large Cap Fund?"
+.venv/bin/python backend/src/main.py "Find HDFC mutual funds." --save-trace   # trace JSON in traces/
+.venv/bin/python backend/src/main.py                                         # interactive mode
+```
+
+Each run prints the answer followed by an execution trace (model calls, tool calls, arguments, results, latency, token usage).
+
+### Test
+
+```bash
+.venv/bin/python -m pytest              # deterministic tests (mocked APIs, no network)
+.venv/bin/python -m pytest -m live -v   # live tests: needs subAPI running + internet
+```
+
+Live test scenarios are defined in `evals/test_cases.json`.

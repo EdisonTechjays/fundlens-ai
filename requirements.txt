@@ -14,3 +14,6 @@ numpy
 # Backend API
 fastapi
 uvicorn[standard]
+
+# Testing
+pytest
