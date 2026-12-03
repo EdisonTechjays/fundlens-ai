@@ -159,6 +159,132 @@ Building the loop by hand shows exactly which work an agent framework would take
 - **Response handling:** telling tool calls apart from final answers, handling empty content and `finish_reason`, and converting SDK objects into plain data.
 - **Testing:** a scripted fake LLM was needed to test the loop deterministically.
 
+## 2026-12-03 — Agent Framework Evaluation
+
+**Decision:**
+
+Use **standalone LangGraph** (`langgraph`, `StateGraph`) with the standard OpenAI Python SDK for FundLens AI. Do not use LangChain's `create_agent` or CrewAI for now.
+
+The spike code is in `experiments/` and the measured results are in `experiments/RESULTS.md`. Tuesday's raw loop in `backend/` was not changed and remains the baseline.
+
+### 1. Why these three frameworks were shortlisted
+
+- They are the most widely used open-source Python agent frameworks, all free, and all can call an OpenAI-compatible endpoint. That matters because we must keep using the local subAPI gateway.
+- They cover three different levels of abstraction:
+  - **LangChain:** a ready-made agent loop ("harness").
+  - **LangGraph:** low-level graph orchestration.
+  - **CrewAI:** role-based multi-agent collaboration.
+- Tuesday's raw loop showed exactly what we would want a framework to handle: conversation state, tool schemas, validation, error handling, iteration limits and tracing.
+
+### 2. The three frameworks in brief
+
+- **LangChain (v1.5):** `create_agent(model, tools, system_prompt, middleware)` returns a ready-made model → tools → model loop. Tools are plain functions decorated with `@tool`, and their schemas are generated from type hints. Middleware adds limits, retries and error handling (`ModelCallLimitMiddleware`, `ToolRetryMiddleware`, `ToolErrorMiddleware`). Its agents are built on LangGraph: `langchain` depends on `langgraph`, and `create_agent` returns a compiled LangGraph graph.
+- **LangGraph (v1.2):** a low-level orchestration runtime. You define a typed state with reducers, nodes, and conditional edges, and the graph runs them. It also offers a recursion limit, streaming (`updates`, `values`, `messages`, `debug`), checkpointers for persistence and human-in-the-loop, and per-node `RetryPolicy`.
+  - The docs state "LangGraph does not require LangChain". The `langgraph` package still installs `langchain-core` as a dependency, but our spike imports no LangChain classes.
+  - It provides no model client, tool schema generation or argument validation of its own.
+- **CrewAI (v1.15):** Agents (role, goal, backstory, tools, LLM) are given Tasks (description, expected output), and a Crew runs them with a sequential or hierarchical process. Flows chain crews with events.
+  - Tools are `BaseTool` subclasses with Pydantic argument schemas, or `@tool` functions.
+  - Observability comes through an event bus (`BaseEventListener`). Anonymous telemetry is on by default and can be disabled with `CREWAI_DISABLE_TELEMETRY` or `OTEL_SDK_DISABLED`.
+
+### 3. Practical observations: LangChain and standalone LangGraph spikes
+
+Both spikes answered "Find HDFC Top 100 Fund and tell me its latest NAV." correctly:
+- The model chose the tools itself.
+- It recovered from the empty "HDFC Top 100" search by searching "HDFC Large Cap".
+- It used a scheme code returned by the search.
+- The NAV and date in the answer (01-12-2026) matched the tool output.
+- Each run made 4 model calls and took about 15 s.
+
+**LangChain (`create_agent` + `ChatOpenAI` + `@tool`):**
+- 108 lines in total, of which about 45 are tracing. It worked with subAPI on the first run with no workaround.
+- Tool schemas come from type hints, and Pydantic validates the arguments.
+- It accepts an empty `query` and silently ignores an unexpected argument. Tuesday's registry rejects both.
+- **Default tool error handling only returns argument-validation errors to the model.** Any other exception raised by a tool ends the run unless `handle_tool_errors` or `ToolErrorMiddleware` is configured.
+- `ModelCallLimitMiddleware` stopped the run correctly at 2 model calls, but its final message is technical: "Model call limits exceeded: run limit (2/2)". Detecting that the limit was hit required comparing message IDs.
+- The `ChatOpenAI` docs say it targets the official OpenAI API specification only. Our gateway is a non-standard adapter, which is a long-term risk.
+
+**Standalone LangGraph (`StateGraph` + OpenAI SDK):**
+- 89 lines, plus Tuesday's `LLMService`, `ToolRegistry` and tool definitions, which were reused unchanged. It worked on the first run.
+- The graph is `call_model` → `run_tools` → `call_model`, with routing to END or to a `stop_at_limit` node.
+- Each stop reason (`completed`, `model_error`, `empty_response`, `max_iterations_reached`) and each message is our own.
+- `recursion_limit` is a backstop against infinite loops.
+- Streaming `updates` gave the node path with timings at no extra cost.
+- All five invalid-argument cases were rejected, and the model received a clear error.
+
+### 4. CrewAI: documentation review, spike results and suitability
+
+**Spike:** two variants with the same tools and question.
+- (a) One analyst agent.
+- (b) A data researcher (with tools) that hands off to a report writer (no tools).
+
+**Integration:** it initially failed on every call with subAPI HTTP 400 "Strict native function calling is unavailable".
+- CrewAI's native OpenAI provider hardcodes `"strict": True` on every tool and has no setting to turn it off.
+- Fixed in the spike by subclassing `OpenAICompletion` and overriding a private method. This is fragile across upgrades.
+- CrewAI retried the failing call 6 times even though `max_retries=0` was set.
+- The concern from the documentation review, that CrewAI sends `stop`, did not apply: its native provider applies stop words on the client side.
+
+**Results:**
+- Both variants answered correctly after the workaround. Single agent: 4 model calls, 16.4 s. Multi-agent: 5 model calls, 46.8 s; that run also hit slow MFapi.in responses.
+- `max_iter=2` still made 3 model calls (a forced final answer) and the run was reported as "completed". In the multi-agent variant the limit applies per agent.
+- In the MFapi.in-down scenario, the writer agent's answer contained one inaccurate bullet ("search returned no results") after the hand-off.
+- `crew.usage_metrics` reported double the tokens and requests seen in the event trace for the multi-agent run.
+
+**Dependencies:** 119 packages from scratch, a 98 s install, and it downgraded `openai` 3.62.2 → 2.54.0 in our venv (`openai<3`).
+
+**Suitability:** FundLens questions are a single research flow: find the fund, fetch the data, compute, answer. One agent with tools handles that.
+- Splitting the work between a researcher and a writer added a model call, more tokens, latency and a hand-off where details can be lost.
+- It gave no accuracy benefit in our test.
+- Multi-agent collaboration may make sense later (for example, separate stock and fund analysts, or a reviewer for portfolio reports), but it is not needed now.
+
+### 5. Comparison
+
+| Criteria | Tuesday raw loop (baseline) | LangChain `create_agent` | Standalone LangGraph | CrewAI |
+|---|---|---|---|---|
+| Setup time | none (already built) | 7 s install, worked first time | already installed with LangChain; 38 packages from scratch; worked first time | 98 s install, 119 packages, `openai` downgrade; needed source digging and a private-method override |
+| Implementation complexity | ≈ 360 lines for loop, tracing, LLM wrapper and registry | 108 lines (≈ 45 tracing) | 89 lines + reused LLM wrapper and registry | 187 lines (2 variants + listener + workaround) |
+| Tool calling (S1) | correct, 4 model calls | correct, 4 model calls | correct, 4 model calls | correct, 4 (single) or 5 (multi) model calls |
+| State management | manual `messages` list | hidden inside the agent; message history managed for us | explicit typed state + reducer; we control every field | hidden inside agents and tasks; hand-off between tasks as context text |
+| Error handling | structured errors sent back to the model; strict validation | validation errors go to the model; other tool exceptions crash the run unless configured; retry middleware available | our validation (strictest); explicit error routes; `RetryPolicy` per node available | errors go to the model; unrequested 6× retries on a 400; limit not strictly enforced |
+| Step limit | exact, custom message | exact, technical message | exact, custom message, plus recursion backstop | soft (`max_iter=2` made 3 calls); per agent |
+| Observability | custom `RunTrace` | callbacks (≈ 45 lines); LangSmith optional | node values + `updates` stream with node path and timings | event listener; telemetry on by default; usage metrics double-counted in the multi-agent run |
+| Flexibility (more tools and steps) | edit the loop by hand | add `@tool`s easily; changing the loop needs middleware | add tools to the registry; add nodes or branches (e.g. a Python calculation step) explicitly | add tools or agents easily; control flow is less explicit |
+| Maintainability | all custom code | small, but behaviour is spread across defaults and middleware | small and readable; each step is visible in the graph | most code, a private override, heavy dependencies |
+
+All numbers come from single runs (see `experiments/RESULTS.md`); latency and tokens vary between runs.
+
+### 6. Selected framework
+
+**Standalone LangGraph**, with the OpenAI SDK through our existing `LLMService`, and our own `ToolRegistry` for tool schemas and validation.
+
+### 7. Reasons
+
+- **It works with subAPI without workarounds.** The OpenAI SDK sends exactly what we control. CrewAI needed a private-method override, and `ChatOpenAI` is documented as targeting the official OpenAI API only.
+- **It gives explicit control over the things that matter for a financial agent:**
+  - strict argument validation (it was the only option that rejected an empty query and unexpected arguments);
+  - exact step limits with clear stop reasons;
+  - deterministic places to add Python calculations (returns, comparisons) as graph nodes instead of relying on the LLM.
+- **It replaces the most tedious hand-written parts of Tuesday's loop:** loop control, routing, state merging, the recursion backstop, streaming and per-node retries. It keeps our tested tools, registry and LLM wrapper, so Thursday is a migration, not a rewrite.
+- **It has the lightest dependencies.** 38 packages, no `openai` version pin, and no telemetry.
+- **It leaves room to grow.** Checkpointers (memory and human-in-the-loop), parallel branches and subgraphs are available when needed. `create_agent` can still be used as a subgraph later, because it runs on the same runtime.
+
+### 8. Trade-offs and limitations
+
+- **We keep owning tool schemas and argument validation.** LangChain generates schemas from type hints, and we write them by hand.
+- **Slightly more code than LangChain for the basic loop.** We also don't get LangChain's ready-made middleware or its provider integrations.
+- **Retries are still to be designed.** We will use `RetryPolicy` for MFapi.in, and no automatic retries for subAPI, because retries burn usage allowance.
+- **LangGraph still installs `langchain-core`**, even though we don't use it.
+- **The comparison is based on one question with one run per scenario** on a development gateway. Latency and token numbers are indicative, not benchmarks.
+- **The shared `.venv` currently contains all three frameworks.** CrewAI downgraded `openai` to 2.54.0. Tuesday's tests and a live run still pass on it, but the venv should be rebuilt from `requirements.txt` when the selected framework is added there.
+
+### 9. Next steps for Thursday
+
+1. Add `langgraph` to the root `requirements.txt`. Rebuild `.venv` without `crewai` and `langchain-openai`; `experiments/requirements.txt` stays as the record.
+2. Rebuild the happy path as a LangGraph agent in `backend/src/agent/`, based on `experiments/langgraph_spike/`. Keep `agent_loop.py` as the baseline.
+3. Reuse `MutualFundTools`, `ToolRegistry`, `LLMService` and the system prompt. Add a third tool, historical NAV (`GET /mf/{scheme_code}`).
+4. Improve tracing: merge Tuesday's `RunTrace` with the graph's node path and timings, and save it as JSON.
+5. Add `RetryPolicy` for transient MFapi.in errors only. Use a clear limit message, and consider raising the step limit from 5 to 6, since the rename case already uses 4.
+6. Expand `evals/test_cases.json` to 10–15 cases and port Tuesday's mocked agent tests to the graph.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:
