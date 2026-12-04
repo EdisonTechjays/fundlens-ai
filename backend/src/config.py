@@ -29,6 +29,9 @@ _DEFAULTS = {
     "ALPHA_VANTAGE_API_KEY": "",
     "ALPHA_VANTAGE_BASE_URL": "https://www.alphavantage.co",
     "ALPHA_VANTAGE_TIMEOUT_SECONDS": "15",
+    # Friday: retry transient MFapi.in failures (timeouts, connection errors, HTTP 5xx)
+    "MFAPI_MAX_RETRIES": "1",
+    "MFAPI_RETRY_BACKOFF_SECONDS": "1",
 }
 
 
@@ -48,6 +51,8 @@ class Settings:
     alpha_vantage_api_key: str = field(default="", repr=False)  # never printed or logged
     alpha_vantage_base_url: str = "https://www.alphavantage.co"
     alpha_vantage_timeout_seconds: float = 15
+    mfapi_max_retries: int = 1
+    mfapi_retry_backoff_seconds: float = 1.0
 
 
 def _get(name: str) -> str:
@@ -79,4 +84,6 @@ def load_settings(env_file: Path | None = None) -> Settings:
         alpha_vantage_api_key=_get("ALPHA_VANTAGE_API_KEY"),
         alpha_vantage_base_url=_get("ALPHA_VANTAGE_BASE_URL").rstrip("/"),
         alpha_vantage_timeout_seconds=float(_get("ALPHA_VANTAGE_TIMEOUT_SECONDS")),
+        mfapi_max_retries=max(0, int(_get("MFAPI_MAX_RETRIES"))),
+        mfapi_retry_backoff_seconds=max(0.0, float(_get("MFAPI_RETRY_BACKOFF_SECONDS"))),
     )

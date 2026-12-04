@@ -11,9 +11,14 @@ Values such as NAV and NAV date are passed through exactly as MFapi.in returns
 them; nothing is computed or invented here.
 """
 
+import logging
+import time
+
 import requests
 
 from config import Settings
+
+logger = logging.getLogger(__name__)
 
 MAX_SEARCH_RESULTS = 20
 SOURCE = "MFapi.in"
@@ -31,11 +36,36 @@ class MutualFundTools:
     def __init__(self, settings: Settings):
         self.base_url = settings.mfapi_base_url
         self.timeout = settings.mfapi_timeout_seconds
+        self.max_retries = settings.mfapi_max_retries
+        self.backoff = settings.mfapi_retry_backoff_seconds
 
     def _get_json(self, url: str, params: dict | None = None):
-        """GET a URL and return (json_body, None) or (None, error_result)."""
+        """GET a URL and return (json_body, None) or (None, error_result).
+
+        Transient failures (timeout, connection error, HTTP 5xx) are retried up to
+        `mfapi_max_retries` times. 4xx responses, bad JSON and unexpected shapes are
+        never retried: repeating the same request would give the same answer.
+        """
+        attempts = 1 + self.max_retries
+        for attempt in range(1, attempts + 1):
+            response, error = self._request(url, params)
+            transient = error is not None or response.status_code >= 500
+            if not transient or attempt == attempts:
+                break
+            reason = error["error"]["type"] if error else f"HTTP {response.status_code}"
+            logger.info("MFapi.in %s on attempt %d/%d; retrying", reason, attempt, attempts)
+            time.sleep(self.backoff)
+
+        suffix = f" ({attempts} attempts)" if attempts > 1 else ""
+        if error:
+            error["error"]["message"] += suffix
+            return None, error
+        return self._parse(response, suffix)
+
+    def _request(self, url: str, params: dict | None):
+        """One HTTP attempt: (response, None) or (None, error_result) for network failures."""
         try:
-            response = requests.get(url, params=params, timeout=self.timeout)
+            return requests.get(url, params=params, timeout=self.timeout), None
         except requests.Timeout:
             return None, _error("timeout", f"MFapi.in did not respond within {self.timeout}s.")
         except requests.ConnectionError as exc:
@@ -43,6 +73,8 @@ class MutualFundTools:
         except requests.RequestException as exc:
             return None, _error("http_error", f"Request to MFapi.in failed: {exc}")
 
+    @staticmethod
+    def _parse(response, suffix: str = ""):
         if response.status_code >= 400:
             detail = ""
             try:
@@ -51,7 +83,8 @@ class MutualFundTools:
                     detail = f": {body['error']}"
             except ValueError:
                 pass
-            return None, _error("http_error", f"MFapi.in returned HTTP {response.status_code}{detail}")
+            retried = suffix if response.status_code >= 500 else ""
+            return None, _error("http_error", f"MFapi.in returned HTTP {response.status_code}{detail}{retried}")
 
         try:
             return response.json(), None

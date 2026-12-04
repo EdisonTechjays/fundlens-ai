@@ -160,3 +160,69 @@ def test_nav_timeout(settings):
         result = MutualFundTools(settings).get_mutual_fund_nav(102000)
     assert result["ok"] is False
     assert result["error"]["type"] == "timeout"
+
+
+# ---------- retries for transient MFapi.in failures (Friday) ----------
+
+SEARCH_BODY = [{"schemeCode": 102000, "schemeName": "HDFC Large Cap Fund - Regular Plan - Growth Option"}]
+
+
+def test_retry_after_timeout_then_success(settings):
+    with patch(PATCH_TARGET, side_effect=[requests.Timeout("slow"), fake_http_response(json_data=SEARCH_BODY)]) as get:
+        result = MutualFundTools(settings).search_mutual_funds("HDFC Large Cap")
+    assert result["ok"] is True and result["data"]["results"][0]["scheme_code"] == 102000
+    assert get.call_count == 2
+
+
+def test_retry_exhausted_reports_timeout_with_attempts(settings):
+    with patch(PATCH_TARGET, side_effect=requests.Timeout("slow")) as get:
+        result = MutualFundTools(settings).search_mutual_funds("HDFC")
+    assert result["error"]["type"] == "timeout"
+    assert "(2 attempts)" in result["error"]["message"]
+    assert get.call_count == 2
+
+
+def test_retry_after_connection_error_then_success(settings):
+    with patch(PATCH_TARGET, side_effect=[requests.ConnectionError("reset"), fake_http_response(json_data=SEARCH_BODY)]) as get:
+        result = MutualFundTools(settings).search_mutual_funds("HDFC")
+    assert result["ok"] is True and get.call_count == 2
+
+
+def test_retry_after_http_503_then_success(settings):
+    with patch(PATCH_TARGET, side_effect=[fake_http_response(status_code=503), fake_http_response(json_data=SEARCH_BODY)]) as get:
+        result = MutualFundTools(settings).search_mutual_funds("HDFC")
+    assert result["ok"] is True and get.call_count == 2
+
+
+def test_http_5xx_exhausted_keeps_status_in_message(settings):
+    with patch(PATCH_TARGET, return_value=fake_http_response(status_code=502)) as get:
+        result = MutualFundTools(settings).search_mutual_funds("HDFC")
+    assert result["error"]["type"] == "http_error"
+    assert "HTTP 502" in result["error"]["message"] and "(2 attempts)" in result["error"]["message"]
+    assert get.call_count == 2
+
+
+def test_http_4xx_is_not_retried(settings):
+    with patch(PATCH_TARGET, return_value=fake_http_response(status_code=400)) as get:
+        result = MutualFundTools(settings).get_mutual_fund_nav(102000)
+    assert result["error"]["type"] == "http_error"
+    assert "attempts" not in result["error"]["message"]
+    assert get.call_count == 1
+
+
+def test_not_found_is_not_retried(settings):
+    empty = fake_http_response(json_data={"meta": {}, "data": [], "status": "SUCCESS"})
+    with patch(PATCH_TARGET, return_value=empty) as get:
+        result = MutualFundTools(settings).get_mutual_fund_nav(99999999)
+    assert result["error"]["type"] == "not_found"
+    assert get.call_count == 1
+
+
+def test_retries_can_be_disabled(settings):
+    import dataclasses
+    no_retry = dataclasses.replace(settings, mfapi_max_retries=0)
+    with patch(PATCH_TARGET, side_effect=requests.Timeout("slow")) as get:
+        result = MutualFundTools(no_retry).search_mutual_funds("HDFC")
+    assert result["error"]["type"] == "timeout"
+    assert "attempts" not in result["error"]["message"]
+    assert get.call_count == 1

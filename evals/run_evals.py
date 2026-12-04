@@ -96,6 +96,7 @@ def main() -> int:
     provider = sum(r["outcome"] == "PROVIDER_ERROR" for r in results)
     scored = passed + failed
     rate = f"{passed / scored * 100:.1f}%" if scored else "n/a"
+    verified = f"{scored}/{len(results)} cases ({provider} not verified: provider errors)"
 
     for r in results:
         if r["outcome"] != "PASS":
@@ -111,14 +112,16 @@ def main() -> int:
     print(f"Passed:          {passed}")
     print(f"Failed:          {failed}")
     print(f"Provider errors: {provider} (excluded from pass rate)")
-    print(f"Pass rate:       {rate}")
+    print(f"Pass rate:       {rate} (of verified cases)")
+    print(f"Verified:        {verified}")
     print("=" * 40)
 
     out_dir = ROOT / "traces" / "evals"
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"results_{datetime.now():%Y%m%d_%H%M%S}.json"
     out.write_text(json.dumps({"summary": {"total": len(results), "passed": passed, "failed": failed,
-                                           "provider_errors": provider, "pass_rate": rate},
+                                           "provider_errors": provider, "pass_rate": rate,
+                                           "verified": verified},
                                "results": results}, indent=2, ensure_ascii=False))
     print(f"Results saved to {out.relative_to(ROOT)}")
     return 0 if failed == 0 else 1

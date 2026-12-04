@@ -326,6 +326,166 @@ All numbers come from single runs (see `experiments/RESULTS.md`); latency and to
 - Rebuild the venv from `requirements.txt`.
 - Decide whether search results should be ranked or filtered: the ambiguous "HDFC" search returns old schemes first.
 
+# 2026-12-04: Week 1 Implementation Reflection
+
+### 1. Framework Selection
+
+- **Selected:** standalone LangGraph (`StateGraph`, `langgraph==1.2.25`). The Claude model client is the OpenAI SDK, wrapped in our `LLMService` and pointed at the subAPI gateway. Tool schemas and argument validation are our own (`ToolRegistry`).
+- **Why:**
+  - It worked with subAPI on the first run with no workarounds.
+  - It made loop control, routing, stop reasons and step limits explicit and under our control.
+  - It had the strictest argument validation, because it keeps our registry.
+  - It gave the node path and timings for traces at no cost.
+  - It has the lightest dependencies of the three.
+  - Tuesday's tools, registry and LLM wrapper were reused, so Thursday was a migration rather than a rewrite.
+- **Compared with the alternatives (Wednesday spikes, one question each):**
+  - **LangChain `create_agent`** also worked first time and needed the least code for tools. However, it accepted an empty query and unexpected arguments, crashed on non-validation tool exceptions by default, and gave a technical limit message. Its `ChatOpenAI` client officially targets only the OpenAI API, which is a risk with our gateway.
+  - **CrewAI** worked only after overriding a private method, because it hardcodes `"strict": true`, which subAPI rejects. It also:
+    - retried a failing call 6 times despite `max_retries=0`;
+    - did not enforce `max_iter` strictly;
+    - double-counted usage in the multi-agent run;
+    - installed 119 packages and downgraded `openai`.
+
+    Its multi-agent hand-off added latency and lost a detail, with no accuracy gain for our single research flow.
+
+### 2. Implementation Experience
+
+**What worked well**
+- The graph (`call_model → run_tools → call_model`, plus `stop_at_limit`) is short and readable. Each stop reason is ours.
+- Several tool calls in one turn work. For example, two searches run together before a comparison.
+- Moving all calculations into Python (`analytics.py`) gave exact, testable numbers, and the model reliably quoted `return_pct` instead of computing returns itself.
+- The agent recovered from fund renames by itself ("HDFC Top 100" → "HDFC Large Cap", "SBI Bluechip" → "SBI Large Cap").
+
+**Integrating Claude through subAPI**
+- Easy through the OpenAI SDK (`base_url` + any API key), once the gateway's limits were known:
+  - tool calling is emulated and the gateway does not validate schemas;
+  - it rejects `strict`, `temperature`, `stop` and `max_tokens` with HTTP 400;
+  - it returns occasional transient 503s;
+  - token usage is reported, but any missing usage is recorded as "unavailable".
+- We keep `max_retries=0` so failures don't use up the allowance.
+
+**How the framework helped with tool execution and state**
+- LangGraph's typed state with an `operator.add` reducer replaced Tuesday's hand-managed message list and iteration counter.
+- Conditional edges replaced the loop's if/else routing.
+- `recursion_limit` is a backstop against infinite loops.
+- `stream_mode=["updates", "values"]` gave each node's output and the full state, which feeds the trace directly.
+- Tool execution is still our own `run_tools` node calling `ToolRegistry`. This was deliberate, to keep validation strict and errors structured.
+
+**Challenges**
+- MFapi.in renamed funds, so searches for the old names return nothing. The prompt allows one retry with the current name.
+- A full NAV history is about 5,000 rows, so it is summarised in Python and never sent to the model.
+- An invalid scheme code returns HTTP 200 with empty data. It is mapped to `not_found`.
+- Alpha Vantage:
+  - its free tier gives only about 100 trading days (`compact`) and about 25 requests a day;
+  - only `.BSE` symbols were verified;
+  - it reports errors inside HTTP 200 bodies;
+  - its exception text can contain the API key, so tool error messages are generic.
+- The eval checks had to normalise how Claude writes numbers and dates ("1,181.10", "2 December 2026").
+- MFapi.in sometimes hangs. This was found and fixed on Friday (section 3).
+
+### 3. Evaluation Results
+
+All runs used `evals/run_evals.py` on the 15 golden cases in `evals/golden_dataset.json`, against live subAPI, MFapi.in and Alpha Vantage.
+
+| Run | Total | Passed | Failed | Provider errors | Verified |
+|---|---|---|---|---|---|
+| Thursday 2026-12-03 (first run) | 15 | 15 | 0 | 0 | 15/15 |
+| **Friday baseline** 2026-12-04, before fixes (`results_20261204_121523.json`) | 15 | 12 | 0 | 3 (GD02, GD05, GD07) | 12/15 |
+| **Friday after fixes** 2026-12-04 (`results_20261204_124054.json`) | 15 | 14 | 0 | 1 (GD05) | 14/15 |
+| GD05 rerun alone (`results_20261204_124149.json`) | 1 | 1 | 0 | 0 | 1/1 |
+
+(Result files are in `traces/evals/`, which is git-ignored.)
+
+**Failures identified (Friday baseline)**
+- No agent failures. Specifically, there were no wrong tools, wrong arguments, calculation errors, termination problems or answers contradicting tool data.
+- All three provider errors were MFapi.in search calls hanging until the 10 s timeout.
+  - In that run, 5 of 24 MFapi.in calls hung. The others took 70–350 ms.
+  - The hangs are random, not tied to a query. Probes showed one "SBI" search hanging for over 25 s, while repeated "HDFC Large Cap" searches took about 0.1 s.
+- In each case the agent reported the timeout and invented nothing, but the question was lost.
+- GD04 passed only because the model chose to search again by itself, which cost one extra model call and about 10 s.
+- **Classification:**
+  - Critical bug: no retry for transient MFapi.in failures.
+  - Provider: random MFapi.in hangs, correctly classified by the runner.
+  - Reasoning or tool selection: none.
+  - Eval: the assertions were correct, but the summary's "Pass rate 100%" did not show that 3 cases were unverified.
+
+**Fixes implemented**
+- **Bounded retry in `MutualFundTools._get_json`**, which is shared by the LangGraph and raw agents and covers search, latest NAV and history.
+  - It retries once (`MFAPI_MAX_RETRIES=1`) after a 1 s pause (`MFAPI_RETRY_BACKOFF_SECONDS`), only on a timeout, connection error or HTTP 5xx.
+  - 4xx, `not_found`, non-JSON responses and unexpected shapes are never retried.
+  - Final errors keep their type and report the number of attempts.
+  - Alpha Vantage is not retried, to protect its quota.
+  - LangGraph's `RetryPolicy`, considered on Wednesday, was not used: it only retries when a node raises an exception, and our tools return structured errors instead.
+  - 8 offline tests were added.
+- **Eval summary:** added "Verified: X/Y cases (Z not verified: provider errors)", and the pass rate is now labelled "of verified cases". No expectations or checks were changed.
+
+**After the fixes**
+- In the full run, the retry rescued GD06 and GD07: the first attempt hung and the second succeeded, each in about 11 s. Both cases passed.
+- GD05 hit two hangs in a row, so it remained a provider error. The agent again reported the outage without inventing a NAV.
+- GD05 passed when rerun on its own.
+- These are single live runs. LLM behaviour and MFapi.in availability vary between runs.
+
+### 4. Architecture and Observability
+
+**Architecture**
+- The CLI (`main.py`) runs the LangGraph agent (`graph_agent.py`) by default, or Tuesday's raw loop with `--agent raw`.
+- `call_model` calls `LLMService`, which goes through subAPI to Claude.
+- `run_tools` calls `ToolRegistry`, which runs four tools against MFapi.in and Alpha Vantage, with `analytics.py` doing the calculations.
+- The diagram is in README §10.
+
+**What is traced**
+- Every LangGraph run writes `traces/<run_id>.json` and prints a text view.
+- **Run details:** run id, start time, agent and framework version, model, question, status, final answer, errors and wall time.
+- **Graph path:** each node with its time offset.
+- **Each model call:** latency, finish reason, the tool calls it requested, and token usage (or "unavailable").
+- **Each tool call:** name, arguments, status, latency and the full result.
+- Keys are never written.
+- The eval runner adds per-case check results and a summary in `traces/evals/results_*.json`.
+
+**Remaining observability limits**
+- Traces are local JSON files only. There is no central store, dashboard or search across runs.
+- There is no cost tracking.
+- Token counts depend on what subAPI reports.
+- MFapi.in retries appear in the INFO log and as a longer tool latency, but the trace does not record them as separate attempts.
+- Tool errors are also printed to stderr as warning lines (inherited from Tuesday), which clutters CLI and eval output.
+
+### 5. Limitations
+
+- **Stock data:**
+  - Alpha Vantage's free tier covers only `.BSE` symbols (NSE was not verified), and only about the last 100 trading days.
+  - Periods are limited to `1w`, `1m`, `3m` and `max`.
+  - About 25 requests a day.
+  - No real-time prices.
+- **MFapi.in reliability:** it hangs at random. One retry reduces the impact but does not remove it (GD05 hit two hangs in a row).
+- **Search ordering:** search results come in MFapi.in's order, so an ambiguous query such as "HDFC" lists old or closed schemes first.
+- **Evaluation:**
+  - Only 15 golden cases, each run once per session, so variance between runs is not measured.
+  - Behaviour checks (ambiguity, refusal, failure messages) are keyword-based and lenient.
+  - The quality of explanations is not judged.
+- **Conversations:** each question is independent. There is no memory across questions in interactive mode, and no human-in-the-loop clarification.
+- **Interface:** CLI only.
+- **Dependencies:** `.venv` was not rebuilt from `requirements.txt`. It still contains the Wednesday frameworks (CrewAI, LangChain) and `openai` 2.54.0.
+
+### 6. Week 2 Improvements (proposed, not implemented)
+
+1. **Reliability:**
+   - Measure eval variance with repeated runs (e.g. `--repeat N`), then refine the retry and timeout values.
+   - Consider short-lived caching of MFapi.in history for repeated questions.
+2. **Guardrails:** a post-answer check that every number in the final answer appears in the tool results, flagging or blocking unsupported figures. This is the same idea as the eval checks, applied at runtime.
+3. **Tool and argument quality:**
+   - Rank or filter search results, e.g. prefer active Growth plans and show the plan and option clearly.
+   - Validate date ranges against each fund's available history before fetching.
+4. **Observability:**
+   - Record retry attempts in the trace.
+   - Remove the duplicate stderr warnings.
+   - Add a small trace viewer or summary across runs.
+   - Optionally export traces to an OpenTelemetry or LangSmith-compatible format.
+5. **Evaluation coverage:**
+   - More cases: NSE and unsupported stock symbols, multi-turn clarification, date edge cases and stock rate limits.
+   - Report pass@k across repeated runs.
+   - Add a lightweight rubric (LLM-as-judge or a human review sheet) for explanation quality.
+6. **Housekeeping:** rebuild `.venv` from `requirements.txt` without CrewAI and `langchain-openai`, and pin the full dependency set.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:

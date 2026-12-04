@@ -217,26 +217,64 @@ The agent framework will be selected after evaluating suitable options based on 
 
 ## 10. Architecture
 
-```
-question ──► LangGraph StateGraph (backend/src/agent/graph_agent.py)
-              │
-              ├─ call_model ──► LLMService (OpenAI SDK) ──► subAPI gateway ──► Claude
-              │     │ tool calls?
-              │     ├─ yes ─► run_tools ──► ToolRegistry (validates arguments)
-              │     │              ├─ search_mutual_funds ─┐
-              │     │              ├─ get_mutual_fund_nav  ├─► MFapi.in ─► analytics.py (Python maths)
-              │     │              ├─ compare_mutual_funds ┘
-              │     │              └─ get_stock_history ────► Alpha Vantage ─► analytics.py
-              │     │         results go back to call_model
-              │     ├─ no ──► END (final answer)
-              │     └─ model-call limit reached ─► stop_at_limit ─► END
-              └─ RunTrace records every node, model call and tool call ─► traces/<run_id>.json
+```mermaid
+flowchart TD
+    U["User question<br/>(CLI: backend/src/main.py)"] --> G
+
+    subgraph G["LangGraph StateGraph — agent/graph_agent.py"]
+        CM["call_model"] -->|tool calls| RT["run_tools"]
+        RT -->|tool results| CM
+        CM -->|model-call limit reached| SL["stop_at_limit"]
+    end
+
+    CM <-->|"OpenAI SDK (LLMService)"| SUB["subAPI gateway<br/>127.0.0.1:8787/v1"]
+    SUB <--> C["Claude"]
+
+    RT --> REG["ToolRegistry<br/>argument validation"]
+    REG --> T1["search_mutual_funds"]
+    REG --> T2["get_mutual_fund_nav"]
+    REG --> T3["compare_mutual_funds"]
+    REG --> T4["get_stock_history"]
+    T1 & T2 & T3 --> MF[("MFapi.in<br/>(1 retry on timeout / 5xx)")]
+    T4 --> AV[("Alpha Vantage<br/>TIME_SERIES_DAILY")]
+    T2 & T3 & T4 --> PY["analytics.py<br/>Python calculations"]
+
+    CM -->|final answer| A["Answer to the user"]
+    SL --> A
+
+    G -. every node, model call, tool call .-> TR["RunTrace → traces/run_id.json"]
+    E["evals/run_evals.py<br/>golden_dataset.json"] -->|runs each question| G
+    E --> CK["evals/checks.py<br/>answer vs. tool results"]
+    CK --> ER["traces/evals/results_timestamp.json"]
 ```
 
-- **Framework:** standalone LangGraph (`StateGraph`) with our own `LLMService`, `ToolRegistry` and tool schemas. No LangChain chat models.
-- **The LLM never does arithmetic.** Tools return values that are already computed (`return_pct`, `cagr_pct`, `common_range`, …). The system prompt tells the model to quote them exactly.
-- **Raw history never reaches the model.** A fund's full NAV history (about 5,000 rows) is summarised in Python first.
-- **Limits:** `GRAPH_AGENT_MAX_MODEL_CALLS` (default 8). When it is reached, the `stop_at_limit` node ends the run with a clear message. LangGraph's `recursion_limit` is a second backstop.
+How a question flows:
+1. The user asks a question through the CLI (`main.py`). The LangGraph agent is the default; `--agent raw` runs Tuesday's loop instead.
+2. `call_model` sends the conversation and the tool schemas to Claude through the subAPI gateway.
+3. If Claude requests tools, `run_tools` validates the arguments with `ToolRegistry` and runs them. Several tool calls in one turn are supported.
+4. The tools fetch data from MFapi.in or Alpha Vantage. Python (`analytics.py`) computes returns, CAGR, highs and lows, and common date ranges.
+5. The results go back to `call_model`. This repeats until Claude writes a final answer, or until the model-call limit sends the run to `stop_at_limit`.
+6. Every step is recorded in a trace file. The eval runner replays the golden questions and checks each answer against the tool results in the same trace.
+
+Components:
+- **Agent framework:** standalone LangGraph (`StateGraph`) with three nodes (`call_model`, `run_tools`, `stop_at_limit`), a message-list state and conditional edges. It uses our own `LLMService`, `ToolRegistry` and tool schemas, not LangChain chat models. The limit is `GRAPH_AGENT_MAX_MODEL_CALLS` (default 8), with LangGraph's `recursion_limit` as a backstop.
+- **LLM integration:** Claude is reached through the local subAPI gateway, an OpenAI-compatible API, using the OpenAI SDK.
+  - Tool calling is emulated by the gateway.
+  - The gateway rejects parameters such as `strict`, `temperature` and `max_tokens`, so we don't send them.
+  - Client retries are off (`LLM_MAX_RETRIES=0`), so a failing call doesn't use up the allowance.
+- **Tools:**
+  - `search_mutual_funds`
+  - `get_mutual_fund_nav` (latest NAV, or a period/date range with computed returns)
+  - `compare_mutual_funds` (2–4 funds on a common date range)
+  - `get_stock_history` (BSE stocks)
+
+  See [Available Tools](#16-available-tools).
+- **The LLM never does arithmetic.** Tools return values that are already computed (`return_pct`, `cagr_pct`, `common_range`, …). The system prompt tells the model to quote them exactly. A fund's full NAV history (about 5,000 rows) is summarised in Python and never sent to the model.
+- **External data providers:**
+  - MFapi.in (free, no key). Timeouts, connection errors and HTTP 5xx are retried once (`MFAPI_MAX_RETRIES`).
+  - Alpha Vantage (free key, about 25 requests a day). It is not retried, to protect the quota.
+- **Execution tracing:** every LangGraph run saves `traces/<run_id>.json`. It contains the graph path with timings, each model call (latency, finish reason, tokens or "unavailable") and each tool call (arguments, status, latency, result). See [Execution Tracing](#17-execution-tracing).
+- **Evaluation workflow:** `evals/run_evals.py` runs the 15 golden questions through the agent. `evals/checks.py` compares each answer with the values the tools returned in that run. Each case gets PASS, FAIL or PROVIDER_ERROR, the last for an external outage not caused by the case. Provider errors are reported as "not verified" instead of being counted as passes. See [Running Evaluations](#15-running-evaluations).
 
 Key files:
 
@@ -274,6 +312,7 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is git-ignored.
 | `AGENT_MAX_ITERATIONS` | no | 5 | Iteration limit for the raw agent |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | no | 120 / 0 | LLM client settings (keep retries at 0 for subAPI) |
 | `MFAPI_BASE_URL` / `MFAPI_TIMEOUT_SECONDS` | no | `https://api.mfapi.in` / 10 | MFapi.in client |
+| `MFAPI_MAX_RETRIES` / `MFAPI_RETRY_BACKOFF_SECONDS` | no | 1 / 1 | Retries for MFapi.in timeouts, connection errors and HTTP 5xx (0 disables them) |
 | `ALPHA_VANTAGE_BASE_URL` / `ALPHA_VANTAGE_TIMEOUT_SECONDS` | no | `https://www.alphavantage.co` / 15 | Alpha Vantage client |
 | `TRACE_DIR` | no | `traces` | Where trace JSON files are written |
 
@@ -325,7 +364,7 @@ cp .env.example .env      # then fill in ALPHA_VANTAGE_API_KEY if you want stock
   - `PASS`
   - `FAIL`: the agent behaved incorrectly.
   - `PROVIDER_ERROR`: subAPI, MFapi.in or Alpha Vantage failed in a way the case did not deliberately cause. These are excluded from the pass rate.
-- The runner prints a per-case line, failure details (expected, actual, reasons, trace file) and a summary. It saves `traces/evals/results_<timestamp>.json`.
+- The runner prints a per-case line, failure details (expected, actual, reasons, trace file) and a summary. The summary shows the pass rate of the verified cases and how many cases could not be verified because of provider errors. It saves `traces/evals/results_<timestamp>.json`.
 
 ## 16. Available Tools
 
