@@ -5,7 +5,7 @@ Settings object instead of reading the environment directly.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -24,13 +24,18 @@ _DEFAULTS = {
     "MFAPI_BASE_URL": "https://api.mfapi.in",
     "MFAPI_TIMEOUT_SECONDS": "10",
     "TRACE_DIR": "traces",
+    # Thursday: LangGraph agent and stock data
+    "GRAPH_AGENT_MAX_MODEL_CALLS": "8",
+    "ALPHA_VANTAGE_API_KEY": "",
+    "ALPHA_VANTAGE_BASE_URL": "https://www.alphavantage.co",
+    "ALPHA_VANTAGE_TIMEOUT_SECONDS": "15",
 }
 
 
 @dataclass(frozen=True)
 class Settings:
     openai_base_url: str
-    openai_api_key: str
+    openai_api_key: str = field(repr=False)
     openai_model: str
     llm_timeout_seconds: float
     llm_max_retries: int
@@ -38,6 +43,11 @@ class Settings:
     mfapi_base_url: str
     mfapi_timeout_seconds: float
     trace_dir: Path
+    # Defaults keep older Settings(...) constructions (e.g. Tuesday's tests) working.
+    graph_agent_max_model_calls: int = 8
+    alpha_vantage_api_key: str = field(default="", repr=False)  # never printed or logged
+    alpha_vantage_base_url: str = "https://www.alphavantage.co"
+    alpha_vantage_timeout_seconds: float = 15
 
 
 def _get(name: str) -> str:
@@ -65,4 +75,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         mfapi_base_url=_get("MFAPI_BASE_URL").rstrip("/"),
         mfapi_timeout_seconds=float(_get("MFAPI_TIMEOUT_SECONDS")),
         trace_dir=trace_dir,
+        graph_agent_max_model_calls=int(_get("GRAPH_AGENT_MAX_MODEL_CALLS")),
+        alpha_vantage_api_key=_get("ALPHA_VANTAGE_API_KEY"),
+        alpha_vantage_base_url=_get("ALPHA_VANTAGE_BASE_URL").rstrip("/"),
+        alpha_vantage_timeout_seconds=float(_get("ALPHA_VANTAGE_TIMEOUT_SECONDS")),
     )

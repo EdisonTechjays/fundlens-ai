@@ -54,6 +54,11 @@ class RunTrace:
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     final_answer: str | None = None
+    # Thursday additions (defaults keep Tuesday's raw loop unchanged)
+    agent: str = "raw"            # "raw" (Tuesday loop) or "langgraph"
+    framework: str = "none"       # e.g. "langgraph 1.2.25"
+    steps: list[dict] = field(default_factory=list)  # framework steps: {"node", "at_ms"}
+    wall_ms: float | None = None
 
     # ----- recording -----
 
@@ -75,6 +80,9 @@ class RunTrace:
     def record_error(self, message: str) -> None:
         self.errors.append(message)
         logger.warning("run=%s error=%s", self.run_id, message)
+
+    def record_step(self, node: str, at_ms: float) -> None:
+        self.steps.append({"node": node, "at_ms": round(at_ms, 1)})
 
     def finish(self, status: str, final_answer: str | None) -> None:
         self.status = status
@@ -130,7 +138,8 @@ class RunTrace:
     def render_text(self, max_result_chars: int = 400) -> str:
         lines = [
             "=" * 70,
-            f"TRACE  run_id={self.run_id}  model={self.model}  status={self.status}",
+            f"TRACE  run_id={self.run_id}  agent={self.agent}  model={self.model}  status={self.status}",
+            f"Started: {self.started_at}" + (f"   Framework: {self.framework}" if self.framework != "none" else ""),
             f"Question: {self.question}",
             "-" * 70,
         ]
@@ -162,8 +171,11 @@ class RunTrace:
         usage_text = usage if isinstance(usage, str) else (
             f"prompt={usage['prompt_tokens']} completion={usage['completion_tokens']} total={usage['total_tokens']}"
         )
+        if self.steps:
+            lines += ["-" * 70, "Graph path: " + " -> ".join(f"{st['node']}@{st['at_ms']:.0f}ms" for st in self.steps)]
         lines += [
             "-" * 70,
+            (f"Wall time: {self.wall_ms:.0f} ms   " if self.wall_ms is not None else "") +
             f"Model calls: {self.model_call_count} ({self.total_model_latency_ms:.0f} ms)   "
             f"Tool calls: {self.tool_call_count} ({self.total_tool_latency_ms:.0f} ms)",
             f"Token usage: {usage_text}",

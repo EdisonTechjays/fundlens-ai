@@ -68,21 +68,40 @@ def _validate_arguments(schema: dict, arguments: Any) -> dict:
 
     validated = {}
     for name, value in arguments.items():
-        expected = properties.get(name, {}).get("type")
+        spec = properties.get(name, {})
+        if value is None and name not in required:
+            continue  # models sometimes send null for optional arguments; treat as omitted
+        expected = spec.get("type")
         if expected == "string":
             if not isinstance(value, str) or not value.strip():
                 raise ArgumentError(f"'{name}' must be a non-empty string.")
             value = value.strip()
+            if "enum" in spec and value not in spec["enum"]:
+                raise ArgumentError(f"'{name}' must be one of: {', '.join(spec['enum'])}.")
         elif expected == "integer":
-            # Models sometimes send numeric codes as strings; accept digit strings.
-            if isinstance(value, str) and value.strip().isdigit():
-                value = int(value.strip())
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise ArgumentError(f"'{name}' must be an integer.")
-            if value <= 0:
-                raise ArgumentError(f"'{name}' must be a positive integer.")
+            value = _validate_positive_int(name, value)
+        elif expected == "array":
+            if not isinstance(value, list):
+                raise ArgumentError(f"'{name}' must be a list.")
+            if spec.get("items", {}).get("type") == "integer":
+                value = [_validate_positive_int(f"{name} item", item) for item in value]
+            if "minItems" in spec and len(value) < spec["minItems"]:
+                raise ArgumentError(f"'{name}' needs at least {spec['minItems']} items.")
+            if "maxItems" in spec and len(value) > spec["maxItems"]:
+                raise ArgumentError(f"'{name}' allows at most {spec['maxItems']} items.")
         validated[name] = value
     return validated
+
+
+def _validate_positive_int(name: str, value: Any) -> int:
+    # Models sometimes send numeric codes as strings; accept digit strings.
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ArgumentError(f"'{name}' must be an integer.")
+    if value <= 0:
+        raise ArgumentError(f"'{name}' must be a positive integer.")
+    return value
 
 
 class ToolRegistry:
@@ -143,4 +162,28 @@ def build_default_registry(settings: Settings) -> ToolRegistry:
     registry = ToolRegistry()
     registry.register(SEARCH_MUTUAL_FUNDS, mf_tools.search_mutual_funds)
     registry.register(GET_MUTUAL_FUND_NAV, mf_tools.get_mutual_fund_nav)
+    return registry
+
+
+def build_research_registry(settings: Settings) -> ToolRegistry:
+    """Wire the Thursday research tools for the LangGraph agent.
+
+    search_mutual_funds is Tuesday's implementation; get_mutual_fund_nav here is the
+    history-aware version (GET /mf/{code}); compare_mutual_funds and get_stock_history are new.
+    """
+    from tools.research_definitions import (
+        COMPARE_MUTUAL_FUNDS,
+        GET_MUTUAL_FUND_NAV as GET_MUTUAL_FUND_NAV_V2,
+        GET_STOCK_HISTORY,
+    )
+    from tools.research_tools import ResearchTools
+    from tools.stock_tools import StockTools
+
+    mf_tools = MutualFundTools(settings)
+    research = ResearchTools(settings, mf_tools)
+    registry = ToolRegistry()
+    registry.register(SEARCH_MUTUAL_FUNDS, mf_tools.search_mutual_funds)
+    registry.register(GET_MUTUAL_FUND_NAV_V2, research.get_mutual_fund_nav)
+    registry.register(COMPARE_MUTUAL_FUNDS, research.compare_mutual_funds)
+    registry.register(GET_STOCK_HISTORY, StockTools(settings).get_stock_history)
     return registry

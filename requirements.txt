@@ -4,6 +4,9 @@ python-dotenv
 # LLM integration
 openai
 
+# Agent orchestration (selected 2026-12-03)
+langgraph==1.2.25
+
 # HTTP API requests
 requests
 

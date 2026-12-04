@@ -205,43 +205,151 @@ The following technologies are candidates for the implementation:
 
 The agent framework will be selected after evaluating suitable options based on tool integration, execution control, state management, and implementation complexity.
 
-## 9. Setup and Run (Tuesday — Raw Agent Loop)
+## 9. Project Overview (current implementation)
 
-The current implementation is a framework-free agent loop with two mutual fund tools (`search_mutual_funds`, `get_mutual_fund_nav`). See `DECISIONS.md` (2026-12-02) for details.
+**FundLens AI** answers natural-language questions about Indian mutual funds and BSE stocks. Claude (through the local subAPI gateway) decides which tools to call. Python fetches the data from MFapi.in and Alpha Vantage and computes every number (returns, CAGR, highs and lows, date alignment). Every run produces a trace.
 
-### Prerequisites
+| Day | Deliverable | Where |
+|---|---|---|
+| Tuesday | Raw agent loop (no framework), kept as the baseline | `backend/src/agent/agent_loop.py`, `--agent raw` |
+| Wednesday | Framework evaluation (LangChain, LangGraph, CrewAI). LangGraph selected | `experiments/`, `DECISIONS.md` (2026-12-03) |
+| Thursday | LangGraph agent, history/compare/stock tools, tracing, golden evals | `backend/src/agent/graph_agent.py`, `evals/` |
 
-- Python 3.11+
-- The subAPI gateway (separate project) running locally. It exposes Claude through an OpenAI-compatible API at `http://127.0.0.1:8787/v1`. Start it from its own directory:
+## 10. Architecture
 
-  ```bash
-  npm run doctor   # optional: checks that the Claude CLI is installed and logged in
-  npm start
-  ```
+```
+question ──► LangGraph StateGraph (backend/src/agent/graph_agent.py)
+              │
+              ├─ call_model ──► LLMService (OpenAI SDK) ──► subAPI gateway ──► Claude
+              │     │ tool calls?
+              │     ├─ yes ─► run_tools ──► ToolRegistry (validates arguments)
+              │     │              ├─ search_mutual_funds ─┐
+              │     │              ├─ get_mutual_fund_nav  ├─► MFapi.in ─► analytics.py (Python maths)
+              │     │              ├─ compare_mutual_funds ┘
+              │     │              └─ get_stock_history ────► Alpha Vantage ─► analytics.py
+              │     │         results go back to call_model
+              │     ├─ no ──► END (final answer)
+              │     └─ model-call limit reached ─► stop_at_limit ─► END
+              └─ RunTrace records every node, model call and tool call ─► traces/<run_id>.json
+```
 
-### Install
+- **Framework:** standalone LangGraph (`StateGraph`) with our own `LLMService`, `ToolRegistry` and tool schemas. No LangChain chat models.
+- **The LLM never does arithmetic.** Tools return values that are already computed (`return_pct`, `cagr_pct`, `common_range`, …). The system prompt tells the model to quote them exactly.
+- **Raw history never reaches the model.** A fund's full NAV history (about 5,000 rows) is summarised in Python first.
+- **Limits:** `GRAPH_AGENT_MAX_MODEL_CALLS` (default 8). When it is reached, the `stop_at_limit` node ends the run with a clear message. LangGraph's `recursion_limit` is a second backstop.
+
+Key files:
+
+| File | Purpose |
+|---|---|
+| `backend/src/agent/graph_agent.py` | LangGraph agent and system prompt |
+| `backend/src/agent/agent_loop.py` | Tuesday's raw loop (baseline) |
+| `backend/src/agent/tracing.py` | `RunTrace`: model calls, tool calls, graph steps, JSON and text output |
+| `backend/src/tools/analytics.py` | Pure-Python date and return calculations |
+| `backend/src/tools/mutual_fund_tools.py` | MFapi.in client (search, latest NAV, full history) |
+| `backend/src/tools/research_tools.py` | `get_mutual_fund_nav`, `compare_mutual_funds` |
+| `backend/src/tools/stock_tools.py` | `get_stock_history` (Alpha Vantage) |
+| `backend/src/tools/research_definitions.py` | Tool schemas sent to the model |
+| `backend/src/tools/tool_registry.py` | Argument validation and dispatch |
+| `evals/golden_dataset.json`, `evals/checks.py`, `evals/run_evals.py` | Golden evaluation |
+
+## 11. Prerequisites
+
+- Python 3.11+ (developed on 3.13).
+- The **subAPI gateway** (separate project) running locally. It exposes Claude through an OpenAI-compatible API at `http://127.0.0.1:8787/v1`. Start it from its own directory with `npm start` (`npm run doctor` checks the Claude CLI login).
+- Internet access for MFapi.in (no key) and Alpha Vantage.
+- An **Alpha Vantage API key** (free tier, about 25 requests a day). It is only needed for stock questions; without it, `get_stock_history` returns `not_configured`.
+
+## 12. Environment Configuration
+
+Copy `.env.example` to `.env`. Never commit `.env`; it is git-ignored.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `OPENAI_BASE_URL` | yes | – | subAPI endpoint, e.g. `http://127.0.0.1:8787/v1` |
+| `OPENAI_API_KEY` | yes | – | Any non-empty value for the local gateway |
+| `OPENAI_MODEL` | yes | – | `claude` |
+| `ALPHA_VANTAGE_API_KEY` | for stocks | empty | Alpha Vantage key. Never logged or traced |
+| `GRAPH_AGENT_MAX_MODEL_CALLS` | no | 8 | Model-call limit for the LangGraph agent |
+| `AGENT_MAX_ITERATIONS` | no | 5 | Iteration limit for the raw agent |
+| `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | no | 120 / 0 | LLM client settings (keep retries at 0 for subAPI) |
+| `MFAPI_BASE_URL` / `MFAPI_TIMEOUT_SECONDS` | no | `https://api.mfapi.in` / 10 | MFapi.in client |
+| `ALPHA_VANTAGE_BASE_URL` / `ALPHA_VANTAGE_TIMEOUT_SECONDS` | no | `https://www.alphavantage.co` / 15 | Alpha Vantage client |
+| `TRACE_DIR` | no | `traces` | Where trace JSON files are written |
+
+## 13. Installation
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # adjust OPENAI_BASE_URL / OPENAI_MODEL if needed
+cp .env.example .env      # then fill in ALPHA_VANTAGE_API_KEY if you want stock data
 ```
 
-### Run
+## 14. Running the Agent
 
 ```bash
+# LangGraph agent (default). The trace is printed and saved to traces/<run_id>.json
 .venv/bin/python backend/src/main.py "What is the latest NAV of HDFC Large Cap Fund?"
-.venv/bin/python backend/src/main.py "Find HDFC mutual funds." --save-trace   # trace JSON in traces/
-.venv/bin/python backend/src/main.py                                         # interactive mode
+.venv/bin/python backend/src/main.py "Compare HDFC Large Cap Fund and SBI Large Cap Fund over the last year."
+.venv/bin/python backend/src/main.py "Show Reliance Industries stock prices for the last 3 months."
+
+# Tuesday's raw loop (baseline; only the two mutual fund tools)
+.venv/bin/python backend/src/main.py --agent raw "Find HDFC mutual funds." --save-trace
+
+# Interactive mode
+.venv/bin/python backend/src/main.py
+
+# Options: --no-trace (do not print the trace), --verbose (INFO logs)
 ```
 
-Each run prints the answer followed by an execution trace (model calls, tool calls, arguments, results, latency, token usage).
+## 15. Running Evaluations
 
-### Test
+**Unit tests** (offline, mocked APIs and a scripted fake LLM):
 
 ```bash
-.venv/bin/python -m pytest              # deterministic tests (mocked APIs, no network)
-.venv/bin/python -m pytest -m live -v   # live tests: needs subAPI running + internet
+.venv/bin/python -m pytest              # deterministic tests
+.venv/bin/python -m pytest -m live -v   # Tuesday's live tests (subAPI + internet)
 ```
 
-Live test scenarios are defined in `evals/test_cases.json`.
+**Golden evaluation** (live: subAPI, MFapi.in, about one Alpha Vantage request):
+
+```bash
+.venv/bin/python evals/run_evals.py --list           # list the 15 cases
+.venv/bin/python evals/run_evals.py                  # run all cases
+.venv/bin/python evals/run_evals.py --ids GD03,GD14  # run selected cases
+```
+
+- `evals/golden_dataset.json` covers search, latest and historical NAV, comparison, a nonexistent fund, a stock, general questions, an invalid code, an MFapi outage (simulated with a bad `MFAPI_BASE_URL`), an ambiguous name, comparing a fund with a short history, and an unsupported prediction.
+- **No NAVs or prices are hardcoded.** `evals/checks.py` compares the answer with the values the tools actually returned in that run (numbers are comma- and format-normalised, and dates are accepted in several formats). It also checks that scheme codes came from search results.
+- **Outcomes:**
+  - `PASS`
+  - `FAIL`: the agent behaved incorrectly.
+  - `PROVIDER_ERROR`: subAPI, MFapi.in or Alpha Vantage failed in a way the case did not deliberately cause. These are excluded from the pass rate.
+- The runner prints a per-case line, failure details (expected, actual, reasons, trace file) and a summary. It saves `traces/evals/results_<timestamp>.json`.
+
+## 16. Available Tools
+
+| Tool | Arguments | Data source | Returns |
+|---|---|---|---|
+| `search_mutual_funds` | `query` | MFapi.in `/mf/search` | Matching scheme names and codes |
+| `get_mutual_fund_nav` | `scheme_code`, optional `period` (`1w,1m,3m,6m,1y,3y,5y`) **or** `start_date` + optional `end_date` (YYYY-MM-DD) | MFapi.in `/mf/{code}` | Latest NAV and date. With a period or dates: start/end NAV and the dates actually used, `return_pct`, `cagr_pct` (periods of 1 year or more), high/low, data points, and a `range_note` when history is shorter than requested |
+| `compare_mutual_funds` | `scheme_codes` (2–4), `period` or dates | MFapi.in `/mf/{code}` | Each fund's return/CAGR over the **common** date range, ranking, spread, and `ranges_differ` with each fund's own history |
+| `get_stock_history` | `symbol` (`XXX.BSE`), `period` (`1w,1m,3m,max`) | Alpha Vantage `TIME_SERIES_DAILY` (compact, about 100 trading days) | Start/end close, `return_pct`, high/low, latest close, last 5 closes, available range |
+
+Errors are returned to the model as `{"ok": false, "error": {"type", "message"}}`, so it can explain them. The types are:
+- `invalid_arguments`, `not_found`, `insufficient_data`
+- `timeout`, `connection_error`, `http_error`
+- `invalid_symbol`, `rate_limited`, `not_configured`
+
+Only `.BSE` symbols have been verified with Alpha Vantage.
+
+## 17. Execution Tracing
+
+Every LangGraph run saves `traces/<run_id>.json` (the raw agent saves only with `--save-trace`) and prints a text view. A trace contains:
+- run id, start time, agent and framework version, model, question, status and final answer;
+- **graph path**: each node (`call_model`, `run_tools`, `stop_at_limit`) with its time offset;
+- **model calls**: latency, finish reason, requested tool calls, and token usage, or "unavailable" when subAPI does not report it;
+- **tool calls**: name, arguments, status, latency, and the full tool result in the JSON (results are already summarised by Python; the printed view truncates long results);
+- errors and wall time.
+
+API keys and credentials are never written to traces or logs.
