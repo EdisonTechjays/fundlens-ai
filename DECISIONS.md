@@ -285,6 +285,47 @@ All numbers come from single runs (see `experiments/RESULTS.md`); latency and to
 5. Add `RetryPolicy` for transient MFapi.in errors only. Use a clear limit message, and consider raising the step limit from 5 to 6, since the rename case already uses 4.
 6. Expand `evals/test_cases.json` to 10–15 cases and port Tuesday's mocked agent tests to the graph.
 
+## 2026-12-03 — LangGraph Agent, Tools and Golden Evals (Thursday)
+
+### Implementation choices
+
+- **The LangGraph agent is the default** (`backend/src/agent/graph_agent.py`). The CLI runs it unless `--agent raw` is given. Tuesday's `agent_loop.py` and Wednesday's `experiments/` are unchanged.
+- **Graph:** `call_model → run_tools → call_model …`, plus a `stop_at_limit` node. The model-call limit was raised from 5 to 8 (`GRAPH_AGENT_MAX_MODEL_CALLS`), because a comparison of two renamed funds needs 4–5 calls. LangGraph's `recursion_limit` is a second backstop.
+- **Tools:**
+  - New: `get_mutual_fund_nav` v2 (latest + period/date range), `compare_mutual_funds` and `get_stock_history`.
+  - `search_mutual_funds` is reused unchanged.
+  - Schemas live in `research_definitions.py`, and Tuesday's `definitions.py` is untouched.
+  - The `ToolRegistry` validator gained `enum` and integer `array` checks.
+- **All calculations are in Python** (`tools/analytics.py`). This covers nearest trading day on or before a date, `return_pct`, `cagr_pct` (only for periods of 1 year or more), high and low, and the common date range for comparisons. The model receives summaries, never the raw NAV series, and the prompt tells it to quote the computed values.
+- **Comparisons use a common range:** the later of the start dates and the earlier of the end dates. When the funds' histories differ, `ranges_differ` and a note are returned.
+- **Tracing:** `RunTrace` was extended with agent/framework, graph steps (node + time offset) and wall time. Every LangGraph run saves `traces/<run_id>.json`. Token usage is recorded as reported by subAPI, or as "unavailable".
+- **Alpha Vantage (verified 2026-12-03 with one request):**
+  - `TIME_SERIES_DAILY`, `outputsize=compact`, `RELIANCE.BSE` returned 100 trading days (2026-07-09 → 2026-12-02).
+  - Only `.BSE` symbols are accepted. NSE was not verified.
+  - `full` output is premium, so periods are limited to `1w, 1m, 3m, max`.
+  - The free tier allows about 25 requests a day.
+  - Errors arrive as HTTP 200 bodies (`Error Message`, `Note`, `Information`) and are mapped to `invalid_symbol` / `rate_limited`.
+  - The key is passed only as a request parameter. Error messages are generic, so the key cannot leak through exception text, and a test asserts it never appears in tool output.
+- **No retries yet.** MFapi.in and Alpha Vantage failures are returned to the model as tool errors. subAPI keeps `max_retries=0`.
+- **The venv was not rebuilt** (user decision). `langgraph==1.2.25` was added to `requirements.txt`. `.venv` still holds the Wednesday frameworks and openai 2.54.0.
+
+### Golden evaluation
+
+- **Dataset:** 15 cases in `evals/golden_dataset.json`. They contain no hardcoded NAVs or prices; checks compare the answer with the values the tools returned in the same run.
+- **Outcomes:** `PASS`, `FAIL` or `PROVIDER_ERROR`. A provider error (subAPI, or an unexpected MFapi/Alpha Vantage timeout, connection error, 5xx or rate limit) is excluded from the pass rate.
+- **First full run (2026-12-03):**
+  - 15 total: 15 passed, 0 failed, 0 provider errors.
+  - Cases took 4–19 s and 1–4 model calls.
+  - Results are in `traces/evals/results_20261203_160138.json` (git-ignored).
+- **Caveat:** this is a single run, and LLM behaviour varies between runs. Keyword checks (ambiguity, refusal, failure messages) are lenient by design, and the checks do not judge the quality of explanations.
+
+### Remaining for Friday
+
+- Repeat the eval runs to measure variance.
+- Add `RetryPolicy` for transient MFapi.in errors.
+- Rebuild the venv from `requirements.txt`.
+- Decide whether search results should be ranked or filtered: the ambiguous "HDFC" search returns old schemes first.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:

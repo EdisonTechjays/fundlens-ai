@@ -116,3 +116,21 @@ class MutualFundTools:
             "nav_date": latest["date"],
             "source": SOURCE,
         })
+
+    # ----- Thursday: full NAV history (used by tools/research_tools.py) -----
+
+    def fetch_nav_history(self, scheme_code: int) -> tuple[dict | None, dict | None]:
+        """GET /mf/{scheme_code}: full NAV history, newest first.
+
+        Returns (body, None) on success or (None, error_result). The raw body can
+        contain thousands of rows, so callers must summarise it, never pass it to
+        the LLM.
+        """
+        body, error = self._get_json(f"{self.base_url}/mf/{scheme_code}")
+        if error:
+            return None, error
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            return None, _error("unexpected_response", "Unexpected response shape from MFapi.in history endpoint.")
+        if not body["data"]:
+            return None, _error("not_found", f"No NAV data found for scheme code {scheme_code}. The code may be invalid.")
+        return body, None
