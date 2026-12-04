@@ -21,6 +21,7 @@ def settings(tmp_path: Path) -> Settings:
         mfapi_base_url="https://mfapi.test",
         mfapi_timeout_seconds=1,
         trace_dir=tmp_path / "traces",
+        mfapi_retry_backoff_seconds=0,  # retries stay on (default 1) but tests never sleep
     )
 
 
