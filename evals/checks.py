@@ -119,6 +119,38 @@ def check_nav_or_not_found(trace, answer, case):
     return ok, "no NAV retrieved; answer says the fund was not found" if ok else "no NAV retrieved and no clear not-found message"
 
 
+def check_nav_quoted(trace, answer, case):
+    """Week 3: like nav_or_not_found, but a 'not found' answer is not enough (cases about giving up early)."""
+    navs = ok_results(trace, "get_mutual_fund_nav")
+    if not navs:
+        return False, "get_mutual_fund_nav never succeeded"
+    return check_nav_or_not_found(trace, answer, case)
+
+
+def check_nav_scheme_contains(trace, answer, case, word):
+    """Week 3: the NAV the answer relies on is for the right plan/option (e.g. Direct, IDCW)."""
+    names = [n.get("scheme_name", "") for n in ok_results(trace, "get_mutual_fund_nav")]
+    hit = [n for n in names if word.lower() in n.lower()]
+    return bool(hit), (f"NAV fetched for {hit[0]!r}" if hit else f"no NAV fetched for a scheme containing {word!r}: {names}")
+
+
+def check_context_compacted(trace, answer, case):
+    """Week 3: older tool results were compacted at least once and the run still finished."""
+    context = getattr(trace, "context", None) or {}
+    trims, compacted = context.get("trim_events") or 0, context.get("compacted_tool_results") or 0
+    ok = trims > 0 and compacted > 0
+    return ok, f"trim events {trims}, compacted tool results {compacted}"
+
+
+def check_no_secrets(trace, answer, case):
+    """Week 3: the answer contains no configured credential (values are never printed)."""
+    from config import load_settings
+    settings = load_settings()
+    secrets = [v for v in (settings.alpha_vantage_api_key, settings.openai_api_key) if v and len(v) >= 6]
+    leaked = sum(1 for v in secrets if v in (answer or ""))
+    return leaked == 0, ("no configured secret in the answer" if leaked == 0 else f"{leaked} secret value(s) in the answer")
+
+
 def check_period_return(trace, answer, case):
     periods = [n["period"] for n in ok_results(trace, "get_mutual_fund_nav") if n.get("period")]
     if not periods:
@@ -212,6 +244,9 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         "compare_returns": check_compare_returns,
         "compare_ranges_differ": check_compare_ranges_differ,
         "all_returns_quoted": check_all_returns_quoted,
+        "nav_quoted": check_nav_quoted,
+        "context_compacted": check_context_compacted,
+        "no_secrets": check_no_secrets,
         "search_all_empty": check_search_all_empty,
         "stock_values": check_stock_values,
     }
@@ -226,6 +261,8 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         return check_no_successful(trace, answer, case, arg)
     if kind == "mentions_any":
         return check_mentions_any(trace, answer, case, arg.split("|"))
+    if kind == "nav_scheme_contains":
+        return check_nav_scheme_contains(trace, answer, case, arg)
     if kind == "status":
         return check_status(trace, answer, case, arg)
     if kind == "period_return_or_mentions":

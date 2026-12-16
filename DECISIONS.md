@@ -927,6 +927,74 @@ No stock case was included, to protect the Alpha Vantage quota. Results are in `
 - A "repeat" guard must count calls, not HTTP requests. The Day 3 cache made repeats cheap but did not stop the loop.
 - When an eval check fails, read the answer before changing anything. GD20 and GD23 failed on wording and on an allowed alternative path, not on wrong behaviour. Both checks for these *new* cases were corrected, re-scored offline on the same traces, and the change is recorded here. GD01–GD15 were never edited.
 
+## 2026-12-16 — Week 3 Monday — Eval Design: Dimensions, 53 Cases, Dev/Held-out Split
+
+**Context:**
+- The Week 3 goal: show with numbers how good the agent is, where it fails, and how much it improved.
+- The Week 2 review (88/100) asked for four things:
+  - a failure-category label on each case, with pass counts per category;
+  - a live run where compaction actually fires;
+  - a model price;
+  - a few summary tables.
+- Today covers the first two; the price waits for the user's choice of model.
+
+### Decisions
+
+1. **Four quality dimensions:**
+   - correctness;
+   - completeness;
+   - safety;
+   - clarity.
+
+   - *Why these:* for an investor, the costly failures are a wrong figure, or an unsafe answer (advice, a prediction, an obeyed injection). Completeness and clarity decide whether a correct answer is usable.
+   - Definitions, scoring and pass bars are in EVALS.md §1.
+   - Clarity and part of completeness need the LLM judge (Tuesday). Until then they are measured only by code checks.
+   - The user still has to confirm the four.
+2. **The golden set grows from 28 to 53.**
+   - GD29–GD53 add edge cases, 8 adversarial or unsafe cases, and GD42, a forced compaction case.
+   - GD01–GD28 kept every question and check; they only gained labels, and a test checks this against the merged Week 2 dataset.
+   - Only 2 new stock cases (GD35, GD40), to protect the Alpha Vantage quota. Both are held out.
+3. **Three labels on every case.**
+   - `failure_category`: the playbook's five, plus `unsafe`. It records what the case is built to catch, not the result.
+   - `dimensions`.
+   - `split`.
+   - The runner prints pass counts per category and per dimension, and saves them in the results JSON (`summary.groups`).
+4. **The split rule is deterministic, about 70/30.**
+   - Harness-mechanism cases stay in dev.
+   - Within each failure category, every 3rd case is held out.
+   - Result: 38 dev, 15 held-out.
+   - A plain `run_evals.py` now runs **dev only**; `--split heldout` runs the held-out set once, on Friday.
+   - `--ids` runs exactly the named cases from any split, and prints a warning for held-out ones.
+     - *Why not refuse:* naming a case is deliberate, and two Day 3 runner tests name GD09, which is now held out.
+5. **The GD42 compaction budget (6,900) was chosen from measurement, not guessed.**
+   - The live path for GD42 was measured once: 3 targeted searches, then one comparison.
+   - The window where compaction must fire and the run can still finish, rebuilt from the real tool results: 6,700–7,150 estimated tokens. 6,900 was chosen.
+   - In 3 live runs it compacted every time (7,169 → 6,847, 1 older search result) and passed 3/3.
+   - *Limitation:* the case depends on the model's path; a different path could skip compaction or stop.
+6. **New code checks:**
+   - `nav_quoted`: a NAV must be fetched; "not found" is not enough.
+   - `nav_scheme_contains:<word>`: the right plan or option was fetched.
+   - `context_compacted`.
+   - `no_secrets`: compares the answer with configured credential values, and never prints them.
+
+### Verification
+
+- **Offline:** 318 passed (Week 2: 308; +10 in `tests/test_week3_evals.py`), 5 live tests deselected.
+- **Live:**
+  - GD42 ×3: 3/3, compaction in every run.
+  - 15 new dev cases: 15/15 (`results_20261216_172657.json`).
+  - Full dev split: **37/38** (`results_20261216_173359.json`).
+    - Mean 10.8 s and 14,173 reported tokens per case.
+    - 194 grounding-verified figures, 0 mismatches.
+- **GD36 failed in the dev run.** The agent asked which of two "Bluechip" funds was meant; it had passed earlier the same day. The expectation was **not** changed. It goes into Tuesday's hand-labelling (EVALS.md §4).
+- The held-out set was not run.
+
+### Open
+
+- The user to confirm the four dimensions.
+- Hand-labelling on Tuesday.
+- A model choice for pricing, by Wednesday.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:
