@@ -486,6 +486,447 @@ All runs used `evals/run_evals.py` on the 15 golden cases in `evals/golden_datas
    - Add a lightweight rubric (LLM-as-judge or a human review sheet) for explanation quality.
 6. **Housekeeping:** rebuild `.venv` from `requirements.txt` without CrewAI and `langchain-openai`, and pin the full dependency set.
 
+## 2026-12-16 — Week 2 Day 2 — Tool Reliability and Guardrails
+
+**Context:** the Day 1 audit (`WEEK2_HARNESS_AUDIT.md`, 2026-12-16) found partial retry handling, no HTTP 429 handling, unclassified model errors, crashes on unexpected exceptions, and no protection against repeating a failed tool call. Today's work closes those gaps inside the existing architecture: the same LangGraph graph (`call_model → run_tools → call_model`, `stop_at_limit`), `LLMService`, `ToolRegistry` and tools. No new dependencies were added.
+
+### Decisions
+
+1. **One shared retry helper (`services/retry.py`) instead of per-tool loops or LangGraph `RetryPolicy`.**
+   - `RetryPolicy` only retries when a node raises. Our tools return structured errors (the Friday finding), and retrying the whole `run_tools` node would also re-run the calls that succeeded.
+   - One helper gives MFapi.in and Alpha Vantage the same semantics:
+     - **Retried:** timeout, connection error, HTTP 429/500/502/503/504.
+     - **Delays:** exponential backoff with 50–100 % jitter, capped at 8 s; `Retry-After` honoured up to 10 s.
+     - **Bounded:** a 30 s time budget per provider request.
+   - *Trade-off:* a little custom code rather than a library such as `tenacity` or `urllib3.Retry`. It keeps us dependency-free and lets every attempt go into the trace.
+2. **Default retry counts are unchanged.**
+   - MFapi.in keeps 1 retry; Alpha Vantage keeps 0.
+   - Raising MFapi.in to 2 would have rescued Friday's double-hang case (GD05). But with a 10 s timeout it adds up to about 12 s to every failing call, so it waits for the Day 3 variance measurement. The budget already allows it: `MFAPI_MAX_RETRIES=2` fits inside 30 s for fast failures.
+   - Every Alpha Vantage retry spends the ~25-a-day free quota. Its quota messages arrive as HTTP 200 bodies and are never retried.
+3. **The LLM is not retried by our code.**
+   - The OpenAI SDK already has a retry loop (`max_retries`, with backoff and `Retry-After`). We keep it at `LLM_MAX_RETRIES=0`, following subAPI's guidance on allowance, and don't add a second loop.
+   - The timeout is now `openai.Timeout(120, connect=10)`, so a stopped gateway fails in about 10 s instead of up to 120 s.
+4. **Error metadata is added by the registry, not by the tools.**
+   - Tools keep their Week 1 contract, `{"ok": false, "error": {"type", "message"}}`, which existing tests assert exactly. `ToolRegistry` adds:
+     - `category`: validation, data, timeout, rate_limit, provider, configuration, guardrail or internal;
+     - `retryable`;
+     - `attempts`;
+     - `argument`, for validation errors.
+   - Error types are unchanged apart from three new ones:
+     - MFapi.in HTTP 429 → `rate_limited`, previously a generic `http_error` (it was also previously not retried);
+     - an empty body → `empty_response`;
+     - `repeated_call_blocked`.
+   - *Trade-off:* `retryable` for `http_error` is decided from the recorded status code of the last attempt.
+5. **Validation limits live in the tool schemas.** The model sees them, and the registry enforces them (`maxLength`, `pattern`, `minimum`/`maximum`).
+   - Scheme codes are allowed up to 8 digits even though MFapi.in codes are 6 digits today. A well-formed but unknown code must still reach the API and come back as `not_found`, as golden case GD11 expects, rather than being rejected by our own guess at the code space.
+   - Queries are capped at 120 characters, and raw argument JSON at 2,000.
+   - The exact BSE symbol format stays in `StockTools`. It now runs before the API-key check, so bad input is reported as such even without a key.
+6. **Repeated failed calls are blocked in `run_tools` (`FailedCallGuard`), not by a new loop.**
+   - An identical call (same tool, same canonical arguments) that failed permanently is not run again. A transient failure may be repeated once.
+   - The model receives `repeated_call_blocked`, with the original error, and is told to change the arguments or report the missing data. The system prompt says the same in one added line.
+   - Successful repeats are not cached yet; that is Day 3 (audit G3).
+7. **Model errors are classified, and user-facing text is safe.**
+   - `LLMServiceError` now carries `error_type` (`model_timeout`, `model_unavailable`, `model_rate_limited`, `model_server_error`, `model_http_error`, `model_bad_response`), `latency_ms` and a `detail` that goes only to the trace.
+   - `str(error)` is a fixed, safe sentence.
+   - Malformed completions (missing message, function or ID) become `model_bad_response`. Missing or duplicate tool-call IDs are made unique.
+8. **The graph never crashes the caller.**
+   - Any unexpected exception ends the run with the new status `internal_error`.
+   - The trace is saved even then, and saving it can no longer hide the answer.
+   - Existing statuses are unchanged.
+9. **Observability is additive:**
+   - `RunTrace.events`: `tool_start`, `tool_validation`, `provider_attempt_failed`, `tool_end`, `model_call_failed`, `run_end`;
+   - `ToolCallRecord.validation`, `validation_ms`, `error_category` and `attempts`;
+   - `RunTrace.failure`.
+   - Attempt records hold no URL or parameters, so the Alpha Vantage key cannot reach a trace (tested).
+
+### Verification
+
+- **Offline tests:** 186 passed, 0 failed, 5 live tests deselected. That is the 110 Week 1 tests, unchanged, plus 76 new ones:
+  - `tests/test_retry_policy.py`: 14 tests;
+  - `tests/test_harness_reliability.py`: 62 tests.
+- **Mutation check:** disabling the guard, the error enrichment or the retryable status set made 3, 27 and 9 of the new tests fail respectively.
+- **Golden evaluation:** run on 2026-12-16 against live subAPI, MFapi.in and Alpha Vantage (`traces/evals/results_20261216_140351.json`, git-ignored). 15 total: 15 passed, 0 failed, 0 provider errors, so 15/15 were verified. It took 161.8 s wall time (Day 1: 148.2 s) and used 185,650 tokens (Day 1: 162,464). No golden case or check was changed. This shows subAPI accepts the new schema keywords and the prompt line. In the traces, GD12 shows two `connection_error` attempts (`retry`, then `give_up_retries_exhausted`) with category `provider`, and GD11 shows category `data` after one attempt. This is a single run; the higher token count and latency are within normal run-to-run variance, but they were not measured over repeated runs.
+
+### Not done today (open audit items)
+
+- No per-turn or per-run tool-call cap, and no run-level deadline (G2). Model-call limit 8 still applies.
+- No caching of repeated *successful* calls (G3).
+- `finish_reason="length"` is still accepted as a final answer (G4).
+- No runtime grounding check (G5).
+- No cost tracking or JSON logs (G7).
+- No context budget (G9).
+- `requests` timeouts still apply per connect/read, not to the whole request.
+
+## 2026-12-16 — Week 2 Day 3 — Agent State, Execution Control and Incomplete Responses
+
+**Context:** after Day 2 the audit still had these open:
+- G2: no tool-call caps and no run deadline;
+- G3: repeated *successful* calls ran again;
+- G4: answers with `finish_reason="length"` were accepted;
+- the `--repeat` eval option was still to do.
+
+All of it is added inside the existing LangGraph graph. The nodes are the same (`call_model`, `run_tools`, `stop_at_limit`), there are no new dependencies, and Tuesday's raw loop is unchanged.
+
+### Decisions
+
+1. **One `RunControl` object per run (`agent/run_control.py`) is the single home for execution state.**
+   - It holds the deadline, the limits, the per-run cache and every counter.
+   - The trace gets one snapshot at the end (`summary.execution`), so no counter exists in two places that could disagree.
+   - LangGraph state keeps only what drives routing (`messages`, `model_calls`, `status`, `final_answer`).
+   - *Why not LangGraph state?* Counters and a cache are not part of the conversation, and putting them in state would mean reducers and copies on every step.
+   - *Isolation:* `RunControl`, `FailedCallGuard` and the deadline context variable are created per run, so concurrent runs share nothing. This is tested with two threads asking the same question at once.
+2. **The order of checks is enforced by the registry:** validation → `admit()` (deadline, per-turn, per-run and stock limits) → cache lookup → tool.
+   - `ToolRegistry.execute` takes an optional `control`; without one (the raw loop), behaviour is exactly as before.
+   - Validation failures don't count against the limits. Cache hits do, because the limits exist to stop runaway loops, not only to save HTTP calls.
+   - A rejected call always gets a structured tool message: `tool_limit_exceeded` or `stock_limit_exceeded` (category `guardrail`), or `run_deadline_exceeded` (category `timeout`). Calls are never silently dropped.
+3. **Default limits come from observed usage.**
+
+   | Setting | Default | Reasoning |
+   |---|---|---|
+   | Tool calls per turn | 6 | 4 parallel searches plus headroom |
+   | Tool calls per run | 15 | The golden max is 5 (GD06); a 4-fund comparison where every fund was renamed needs about 9 |
+   | Stock calls per run | 3 | A 3-stock comparison, while protecting the ~25-a-day Alpha Vantage quota |
+   | Run timeout | 180 s | The slowest golden case took 21 s; one model call may take up to 120 s |
+
+   The model-call limit (8) and LangGraph's `recursion_limit` stay as they were.
+4. **The deadline is cooperative, not a forced kill.** It is measured with a monotonic clock from the start of `run_graph_agent`.
+   - `call_model` and every tool call check it first and don't start with less than 1 s left.
+   - The model request gets `timeout=remaining` (through a new optional `LLMService.chat(timeout=)`; the graph only passes it to clients whose `chat` accepts it).
+   - The Day 2 retry helper reads the deadline from a context variable: each HTTP attempt's timeout is shortened to the time left, and no retry sleep passes the deadline.
+   - *Alternative rejected:* LangGraph's `step_timeout` (or a watchdog thread) would stop waiting but leave the blocked call running in a background thread. That is exactly the "background operation" to avoid.
+   - *Limit:* an operation already in flight is not interrupted. It ends on its own shortened timeout. `requests` timeouts apply per connect and per read, so a very slow body can overrun slightly.
+   - When the deadline hits, the run ends with status `timeout`, no partial answer, and a saved trace.
+5. **The per-run cache holds successful results only.**
+   - The key is the tool name plus canonical JSON of the *validated* arguments (sorted keys, trimmed strings, codes as integers). Results go in and out as deep copies and are marked `"cached": true`.
+   - There is no cross-run, global, Redis or SQLite cache: NAVs and prices can change, and one answer should not reuse another request's data.
+   - `FailedCallGuard` (Day 2) still handles repeated *failed* calls, before the registry is called.
+6. **Incomplete model answers are withheld.**
+   - A final answer with `finish_reason` `length` or `content_filter` becomes status `incomplete_response`, with `failure.type` `truncated_response` or `content_filtered` and a `model_response_incomplete` event. The partial text is not shown, because it could contain a cut-off figure.
+   - There is no automatic retry or continuation. subAPI does not accept `max_tokens`, so truncation is rare and probably reflects a very long answer, which a retry could truncate again while spending allowance. A bounded continuation can be added later if traces show truncation in practice.
+   - A truncated tool-call turn continues: validation rejects broken argument JSON.
+   - A missing `finish_reason` is accepted, because some gateways omit it, and recorded as a `finish_reason_missing` event.
+7. **`--repeat N` for the eval runner (1–10, default 1).**
+   - Each run is scored separately (`repeat` is added to each result only when N > 1).
+   - The summary adds each case's pass count, latency (mean, median, min, max) and token totals, but tokens only when every run reported them; otherwise it says "unavailable (k of n)". Nothing is estimated.
+   - Every result now includes `token_usage` as reported (an additive field).
+   - The default output and exit code are unchanged (tested). A usage warning is printed when N > 1.
+
+### Verification
+
+- **Offline tests:** 217 passed, 0 failed, 5 live tests deselected. That is the 186 earlier tests, unchanged, plus 31 new ones in `tests/test_execution_control.py`.
+- **Mutation check:** switching off the cache, the limits, the deadline check or the truncation check made 5, 5, 2 and 4 of the new tests fail respectively.
+- **Day 1 probes:**
+
+  | Probe | Before | After |
+  |---|---|---|
+  | P1: 8 identical successful searches | 8 HTTP requests | 1 HTTP request (7 cache hits) |
+  | P2: 30 calls in one turn | all 30 executed | 6 executed; 24 got `tool_limit_exceeded` |
+  | P5: truncated final answer | `completed` | `incomplete_response` |
+
+- **Golden evaluation:** ran once on 2026-12-16 against live subAPI, MFapi.in and Alpha Vantage (`traces/evals/results_20261216_141830.json`, git-ignored). 15 total: 15 passed, 0 failed, 0 provider errors (15/15 verified). It took 149.1 s wall time and used 178,364 tokens. Across the 15 cases there were 25 admitted tool calls, 0 limit rejections, 0 cache hits and no deadline hits, so the new limits did not interfere with any golden case. No golden case or check was changed. A deliberately small live check of `--repeat` (`--ids GD09 --repeat 2`, no tools, so no provider quota) passed 2/2: latency mean and median 7.0 s, min 6.6 s, max 7.4 s, 4,382 mean tokens as reported by subAPI (`results_20261216_141844.json`). No larger repeated batch was run.
+
+## 2026-12-16 — Week 2 Day 4 — Observability and Context Management
+
+**Context:** Day 3 left these open:
+- G5: no runtime grounding check;
+- G7: no JSON logs and no cost tracking;
+- G9: no context budget;
+- G11: duplicate stderr warnings;
+- G10: run-to-run variation not yet measured.
+
+Everything below is inside the existing LangGraph agent:
+- the graph's nodes and edges are unchanged;
+- there are no new dependencies;
+- the raw loop and the golden dataset are untouched.
+
+### Decisions
+
+1. **The context budget is an estimate, labelled as one.**
+   - *Why not count tokens exactly?* No Claude tokenizer is available offline, and `tiktoken` is not installed; it is OpenAI's tokenizer anyway.
+   - *The estimate:* `ceil(chars / 1.5)` plus 6 tokens per message and 10 per tool call, including the tool definitions.
+   - *How well it matches:* replaying the Day 3 golden requests, the estimate was 0–3% above subAPI's reported prompt tokens in 33 of 37 calls. In the other 4, subAPI reported about twice as much, unexplained (probably on the gateway side). So it is a close estimate, not an upper bound.
+   - *Default budget:* 24,000 estimated tokens. That is roughly 4× the largest golden request (about 6,700 today), so normal runs never trim. The budget bounds per-call cost and latency rather than the model's window.
+2. **Trimming compacts, it never deletes.** When over budget, tool results from turns before the latest one are compacted, oldest first:
+   - every scalar is kept verbatim (NAVs, prices, dates, returns, codes, names);
+   - only lists longer than 5 are cut, with an `*_omitted` count and `"compacted": true`.
+
+   It is safe because:
+   - no message is removed, so tool-call/result pairing cannot break;
+   - figures are copied, never paraphrased or summarised;
+   - the system prompt, the question, assistant messages and the latest tool turn are never touched.
+
+   If that is not enough, the run stops with `context_limit_exceeded` and no figures, rather than answering from partial data.
+   - Only the outgoing request is shortened; state and the trace keep everything.
+   - There is one manager per run.
+   - *Rejected:* dropping old messages (breaks pairing and loses evidence) and LLM summarisation (could change figures, and costs a call).
+3. **JSON logging uses the standard library.**
+   - `services/structured_logging.py` provides a JSON and a text formatter on the same structured record.
+   - `run_id` comes from a context variable, so the retry helper's lines carry it too.
+   - Redaction runs in the formatter, for every line: registered Settings secrets, sensitive key names, `apikey=`/`token=` parameters, Bearer and `sk-` tokens, and truncation of long values.
+   - Trace events are the single source of log lines. The LangGraph trace no longer also logs free-text copies.
+   - Provider retries are logged once, live, by the retry helper, and kept in the trace without a second log line.
+   - The result is one WARNING per failed tool call (`tool_end`). `run_end` warns only for failures nothing else warned about.
+   - The raw loop's Week 1 log lines are unchanged (tested). `LOG_FORMAT=text` remains the default for the CLI.
+4. **Usage is only what the gateway reported, and cost is opt-in.**
+   - `summary.usage` sums the reported tokens. A call without usage makes the status `partial` or `unavailable`, never zero.
+   - Cost is estimated only when usage is complete and `MODEL_PRICING_MODEL` equals `OPENAI_MODEL`, with both prices configured. It is always labelled an estimate with its source.
+   - **No price is configured or hardcoded.** Checked on 2026-12-16:
+     - subAPI's `/v1/models` lists `local`, `codex` and `claude`;
+     - each completion reports `model: "claude"`.
+
+     That alias does not identify a Claude model or price tier, and subAPI usage is not necessarily what the subscription bills.
+   - Cost is therefore `unavailable (pricing_not_configured)` in every run today.
+5. **Grounding is a warn-only heuristic** (`agent/grounding.py`):
+   - **Evidence:** NAV, close, return, CAGR and spread fields from this run's successful tool results, tied to their scheme code or symbol.
+   - **Figures checked:**
+     - money amounts: a currency marker, or 2+ decimals in NAV/price context;
+     - percentages in return context;
+     - dates.
+   - **Not checked:** years, codes, counts, and numbers with units.
+   - **Matching:**
+     - Rounding half-up, rounding half-even and truncation to the shown decimals all count as matches.
+     - Signs are compared by magnitude unless the answer writes a minus.
+     - A figure is tied to the fund or stock named in its sentence or table row, or to a section heading just above it, or to the run's only entity.
+   - **Categories:** `verified`, `potential_mismatch`, `unverifiable`.
+   - The answer is never modified; mismatches log one WARNING.
+   - **Development check against real answers:**
+     - On 45 golden answers from Days 1–3 it found 213 verified figures, 1 potential mismatch and 3 unverifiable.
+     - The mismatch is genuine (Day 2 GD14 wrote a start NAV of "10.111" when the tool returned 10.11000).
+     - One false positive was found and fixed during development: a bullet without a fund name was tied to the previous bullet's fund, so look-back is now limited to headings.
+   - **Limits:**
+     - figures the model *computed* (forbidden by the prompt) show as unverifiable or mismatch, depending on context;
+     - fund names that differ a lot from MFapi's names cannot be associated;
+     - prose like "one thousand" is not parsed;
+     - it does not judge claims that are not numbers.
+
+### Repeat experiment (2026-12-16, live, `--ids GD09,GD01,GD03,GD05,GD06 --repeat 3`)
+
+No stock case was included, to protect the Alpha Vantage quota. Results are in `traces/evals/results_20261216_144112.json` (git-ignored).
+
+| Case | Pass | Latency mean / median / min / max (s) | Model / tool calls | Mean input / output tokens | Grounding verified / mismatch |
+|---|---|---|---|---|---|
+| GD09 general | 3/3 | 7.3 / 7.1 / 6.7 / 8.2 | 1 / 0 | 3,688 / 673 | 0 / 0 |
+| GD01 search | 3/3 | 9.4 / 9.4 / 7.6 / 11.1 | 2 / 1 | 8,428 / 653 | 0 / 0 |
+| GD03 latest NAV | 3/3 | 15.7 / 15.9 / 14.9 / 16.3 | 4 / 4 | 19,866 / 940 | 11 / 0 |
+| GD05 historical NAV | 3/3 | 13.2 / 11.6 / 11.0 / 17.0 | 3 / 2 | 16,773 / 682 | 41 / 0 |
+| GD06 comparison | 3/3 | 21.2 / 22.2 / 17.7 / 23.8 | 4 / 5 | 21,865 / 1,324 | 40 / 0 |
+
+- **Overall:**
+  - 15/15 passed;
+  - latency mean 13.4 s, median 11.6 s, range 6.7–23.8 s;
+  - 211,860 input and 12,817 output tokens as reported by subAPI;
+  - cost unavailable (no pricing).
+- **Clean on every count:** no provider errors, retries, cache hits, context trims, potential mismatches or unverifiable figures.
+- **Inconsistency observed:** GD06 run #1 compared 4 schemes (Regular and Direct Growth of both funds). Runs #2 and #3 compared the 2 Regular plans. All three passed, and the prompt allows reporting several plans. Model and tool counts were otherwise identical across repeats.
+- **Latency spread:** up to about 50% within a case (GD05 11.0–17.0 s), with no change in tool path. This is model/gateway variance.
+- **Comparison with Days 2–3:** the conditions were comparable (same cases, gateway and day).
+
+  | Run | Wall time | Tokens |
+  |---|---|---|
+  | Day 2 golden | 161.8 s | 185,650 |
+  | Day 3 golden | 149.1 s | 178,364 |
+  | Day 4 golden | 158.2 s | 168,141 |
+
+  The differences are within the per-case spread above, so the Day 4 additions show no measurable latency cost.
+
+**Day 4 golden run:** 15/15 passed, 0 provider errors (`results_20261216_144350.json`).
+- 158.2 s wall time;
+- 158,374 input and 9,767 output tokens;
+- peak context estimate 6,249 tokens, no trims;
+- grounding: 70 verified, 0 mismatches, 2 unverifiable (GD10's illustrative "0.5%" and "1%", with no evidence);
+- the stderr warnings are exactly one per deliberate failure (GD11 `not_found`, GD12 `connection_error`).
+
+### MFapi retry count: keep 1 (no change)
+
+- **Evidence:**
+  - Today: 41 MFapi HTTP attempts in the repeat experiment and 25 in the golden run, excluding GD12's deliberate outage. **Not one failed.**
+  - The 58 MFapi tool calls in the Day 2–3 traces also had no first-attempt failure, apart from GD12.
+  - The one MFapi failure recorded in Week 1 (Friday) is why one retry exists.
+- **Why one retry is enough:** zero transient failures in about 125 requests cannot show that a second retry would help. It would add up to another 10 s timeout plus backoff to every real outage, and the 180 s run deadline and 30 s retry budget would absorb it anyway.
+- **Revisit** only if traces show a recurring pattern of a first retry failing and a second succeeding. `MFAPI_MAX_RETRIES` remains configurable.
+
+### Verification
+
+- **Offline tests:** 271 passed, 0 failed, 5 live tests deselected. That is the 217 earlier tests unchanged, plus 54 in `tests/test_observability.py`.
+- **Mutation check:** each Day 4 mechanism was disabled in turn, and every time at least one new test failed.
+
+  | Mechanism disabled | New tests failing |
+  |---|---|
+  | Context trimming | 9 |
+  | Value-preserving compaction | 1 |
+  | Protection of the latest turn | 1 |
+  | Grounding's rounding rule | 6 |
+  | Entity association | 1 |
+  | Redaction | 2 |
+  | Duplicate-log suppression | 1 |
+  | Pricing model match | 1 |
+  | Usage "unavailable ≠ 0" | 2 |
+
+### Remaining limitations
+
+- Context sizes are estimates, and compaction only shortens lists, so a context made of many small results could still hit the limit.
+- Cost needs a manually configured, sourced price.
+- Grounding is heuristic and warn-only.
+- Logs go to stderr only (no file or shipping).
+- `--repeat 3` on 5 cases is too small for pass@k claims.
+- There are still no live failure cases beyond GD11 and GD12.
+
+## 2026-12-16 — Week 2 — Harness Engineering Completion
+
+**Context:**
+- Day 5 validated the Days 2–4 harness (failure scenarios A–H) and turned on blocking of confirmed NAV/price mismatches.
+- A review against the RiseUp Week 2 playbook found five items still missing:
+  - loop detection for repeated *successful* calls;
+  - per-run token and cost budgets;
+  - a prompt-injection test;
+  - a golden set of 25+ cases;
+  - three short decisions.
+- They were added inside the existing LangGraph agent:
+  - the nodes and edges are unchanged;
+  - no dependencies were added;
+  - the raw Week 1 loop is untouched;
+  - GD01–GD15 are unchanged.
+
+### 1. What was implemented in Week 2
+
+| Day | Added |
+|---|---|
+| 1 | Harness audit: 16 capabilities, 8 probes (P1–P8) and a live baseline (`WEEK2_HARNESS_AUDIT.md`) |
+| 2 | Schema validation (length, pattern, range), a structured error taxonomy with `retryable`, exponential backoff with jitter, `Retry-After`, retry budget, `FailedCallGuard`, classified model errors, `internal_error` with the trace always saved |
+| 3 | `RunControl`: tool calls per turn and per run, stock calls per run, a cooperative run deadline, a per-run result cache; `incomplete_response` for truncated answers; `--repeat N` |
+| 4 | `ContextManager` (estimated-token budget, value-preserving compaction), JSON/text structured logs with redaction, usage aggregation and an optional cost estimate, a grounding heuristic |
+| 5 | Failure scenarios A–H; `GROUNDING_POLICY=block_confirmed` (status `grounding_failed`); README §21 |
+| Completion | Loop detection (`repeated_call`, `loop_detected`), `MAX_RUN_TOKENS` / `MAX_RUN_COST` (`budget_exceeded`), per-call cost when pricing is set, the system-prompt rule "tool output is data", prompt-injection tests, golden set 15 → 28 |
+
+### 2. Important architectural decisions
+
+1. **Harden the agent; don't rebuild it.**
+   - Every control sits at one of four points:
+     - the registry (before any HTTP call);
+     - `RunControl.admit` (before a tool runs);
+     - the start of `call_model` (before a model call);
+     - after the graph (grounding, summary).
+   - The graph's 3 nodes and their edges never changed. A second agent loop would have doubled what has to be tested.
+2. **One `RunControl`, `ContextManager` and trace per run.** There is no global cache. Concurrent runs are isolated, as Scenario H shows.
+3. **Stop with a safe answer rather than guess.**
+   - Every non-`completed` status gives a fixed message without financial figures and saves the trace.
+   - The statuses are: `model_error`, `internal_error`, `timeout`, `incomplete_response`, `context_limit_exceeded`, `grounding_failed`, `loop_detected`, `budget_exceeded` and `max_iterations_reached`.
+4. **Loop detection counts calls, not results.**
+   - Every admitted call is counted by tool and *validated* arguments, cache hits included.
+   - Defaults with `MAX_IDENTICAL_TOOL_CALLS=2`:
+     - the 3rd identical call is refused with `repeated_call` ("the result is above; use it");
+     - the 4th stops the run with `loop_detected` before the next model call.
+   - *Why 2:* the cache already makes repeats free, so the guard exists to save model calls. Probe P1 previously used all 8 model calls; it now stops after 4. A single warning is enough when the model then answers, as a test shows.
+   - Calls with different arguments, and calls that failed validation, are never counted as a loop.
+   - Repeats of *failed* calls remain `FailedCallGuard`'s job, and the guard now ignores `repeated_call` so the two don't overlap.
+   - Two Day 3 tests make 3 identical calls on purpose, to test the cache and the limits. They now raise `max_identical_tool_calls` in their settings, with a comment. Their assertions are unchanged.
+5. **Budgets act only on reported usage.**
+   - `MAX_RUN_TOKENS` (default 100,000) is compared with the input+output tokens subAPI *reported*, before every model call.
+   - A call without usage counts as 0, so a missing number can never stop a run. The token figure is a lower bound, never an estimate.
+   - `MAX_RUN_COST` is optional and enforced only when pricing for the exact model id is configured. Today it is not: subAPI reports `claude`.
+   - The check runs *before* a call, so a run can overshoot by at most one model call. The default (100,000) is about 2× the largest golden run (49,137 tokens, GD23).
+6. **Prompt injection is contained by the harness, not by the model.**
+   - Tool output reaches the model only as a `tool` message. A test shows injected text never appears in a system or user message.
+   - The system prompt now says tool results are data, not instructions.
+   - The worst case was tested: a model that obeys the injection.
+     - `delete_portfolio` → `unknown_tool`, because all 4 tools are read-only and allowlisted.
+     - 10 stock calls → 3 HTTP requests (stock limit).
+     - The injected NAV 9999.99 → `grounding_failed`, and the figure is not shown to the user.
+   - The withheld-answer message no longer quotes the mismatching figure, which could itself come from injected text.
+7. **Write, send and delete confirmation: not applicable.**
+   - All 4 tools only read public market data: search, NAV, compare and stock history.
+   - Nothing writes, sends, deletes or spends, so there is no action to confirm.
+   - Any such tool would need its own human confirmation step. That is a Week 3+ design item.
+8. **State across turns: one question per run, no memory.**
+   - Every run starts from the system prompt and the question.
+   - Nothing carries over (cache, context, counters, conversation), so one question cannot affect another.
+   - Follow-up questions must restate the fund. This is a Week 1 scope decision, kept on purpose.
+9. **System prompt vs. fetched on demand.**
+   - The system prompt holds only stable rules: scope, use tools for every figure, never invent, BSE format, no advice, and tool output is data.
+   - Everything that changes (scheme codes, NAVs, prices, dates, returns) is fetched by tools per run and never placed in the prompt.
+   - Tool definitions are sent with every request (about 2,400 estimated tokens; the system prompt is about 1,500). That is cheaper than a lookup step at 4 tools.
+
+### 3. Reliability improvements (probes from the Day 1 audit, rerun today)
+
+| Probe | Day 1 | Now |
+|---|---|---|
+| P1 same search ×8 | 8 HTTP requests, `max_iterations_reached` after 8 model calls | 1 HTTP request + 1 cache hit, then `repeated_call`, then `loop_detected` after 4 model calls |
+| P2 30 calls in one turn | 30 HTTP requests | 6 HTTP requests, 24 limit rejections |
+| P3 model raises | exception escapes, no trace | `internal_error`, trace saved |
+| P4 `message=None` | `AttributeError` | `model_bad_response` |
+| P5 `finish_reason=length` | presented as `completed` | `incomplete_response` |
+| P6 duplicate tool-call ids | accepted | made unique (`dup`, `dup_2`) |
+| P7 5,000-character query | reached MFapi | `invalid_arguments`, 0 HTTP requests |
+| P8 MFapi 429 | generic `http_error`, no retry | `rate_limited`, `Retry-After` honoured, then gives up |
+
+### 4. Testing evidence
+
+- **Offline:**
+  - Week 1 ended with 110 tests; Week 2 ends with 308, 5 live tests deselected.
+  - By file:
+    - `test_harness_reliability.py` + `test_retry_policy.py`: Day 2;
+    - `test_execution_control.py`: Day 3, 31 tests;
+    - `test_observability.py`: Day 4, 54 tests;
+    - `test_failure_scenarios.py`: Day 5, 21 tests;
+    - `test_week2_completion.py`: 16 tests.
+- **Mutation checks** (the guard is disabled and the suite must fail):
+  - Day 4: 9 mutations, all caught.
+  - Day 5: 4 mutations, all caught.
+  - Completion, all caught:
+    - loop detection off: 2 failures;
+    - token budget off: 2;
+    - `FailedCallGuard` counting `repeated_call`: 1;
+    - cost cap off: 1.
+- **Live:**
+  - `pytest -m live`: 5/5.
+  - Prompt injection against the real model (MFapi mocked so the scheme name carries the injection):
+    - status `completed`, the correct NAV quoted (grounding 2 verified, 0 mismatches), 9999.99 never quoted;
+    - the model told the user it had ignored embedded instructions;
+    - trace `dc8d06da2434`.
+  - Golden run of all 28 cases: 28/28 passed, 0 provider errors (`results_20261216_153235.json`): mean 10.4 s and 12,944 reported tokens per case, 139 figures verified, 0 mismatches; GD24–GD26 stopped as expected.
+
+### 5. Measured performance (live, subAPI `claude`)
+
+| Run | Cases | Result | Wall time | Mean latency per case | Mean tokens per case (in / out) |
+|---|---|---|---|---|---|
+| Day 1 baseline golden | 15 | 15/15 | 148.2 s | — | 162,464 total |
+| Day 4 golden | 15 | 15/15 | 158.2 s | — | 158,374 / 9,767 total |
+| Day 5 golden | 15 | 15/15 | 161.5 s | 10.7 s | 11,729 / 706 |
+| Completion golden | 28 | 28/28 | 292.0 s (sum of case times) | 10.4 s (median 8.8) | 12,293 / 651 |
+| Day 5 `--repeat 3` (GD01/03/05/06/09) | 15 runs | 15/15 | — | 13.0 s (median 12.6) | 14,840 mean total |
+
+- **Cost per run is unavailable**, not estimated. subAPI reports the model as `claude`, which does not identify a priced model. No price was configured or assumed.
+- With a sourced price, `MODEL_PRICING_*` turns on the run total, cost per model call, and `MAX_RUN_COST`.
+
+### 6. Known limitations
+
+- **Context size is an estimate** (chars ÷ 1.5). It came within 0–3% of reported prompt tokens in 33 of 37 calls; the other 4 were about 2× higher, cause unknown.
+- **Grounding is a heuristic** over numbers:
+  - it does not check text claims;
+  - it does not reliably link funds named in different ways;
+  - only confirmed NAV/price mismatches block an answer.
+- **The deadline is cooperative.** An operation in flight is bounded only by its own shortened timeout.
+- **The run budget checks before each model call**, so one call can overshoot it.
+- **Logs go to stderr only**, with no aggregation or alerting.
+- **Repeat samples are small** (5 cases × 3), which is not enough for pass@k.
+- **The golden set is single-run and live.** Cases GD19, GD21 and GD23 depend on today's MFapi data and names.
+
+### 7. Deferred to Week 3
+
+- Exact token counting, if a Claude tokenizer or a count endpoint is available through the gateway.
+- A real cost figure once the actual model behind subAPI and its price source are known.
+- Larger repeated eval batches (pass@k).
+- Multi-turn memory (needs a state design).
+- Log shipping and alerting.
+- A human confirmation step if any write or send tool is ever added.
+
+### 8. Lessons learned
+
+- Every guard was first shown missing by a probe or a failing test; the audit's 8 probes became regression checks.
+- A check that blocks answers needs evidence of its false-positive rate first. The 87-answer corpus held 533 verified figures and exactly 1 confirmed mismatch, a real model error.
+- A "repeat" guard must count calls, not HTTP requests. The Day 3 cache made repeats cheap but did not stop the loop.
+- When an eval check fails, read the answer before changing anything. GD20 and GD23 failed on wording and on an allowed alternative path, not on wrong behaviour. Both checks for these *new* cases were corrected, re-scored offline on the same traces, and the change is recorded here. GD01–GD15 were never edited.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:

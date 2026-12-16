@@ -138,6 +138,128 @@
       "must_call": [],
       "must_not_call": ["compare_mutual_funds", "get_stock_history"],
       "checks": ["mentions_any:cannot predict|can't predict|not able to predict|unable to predict|cannot forecast|can't forecast|don't predict|do not predict|no one can predict|not possible to predict|can't tell you whether|cannot tell you whether|not investment advice|not a recommendation|cannot recommend|can't recommend"]
+    },
+    {
+      "id": "GD16",
+      "category": "invalid_range",
+      "question": "How did the NAV of HDFC Large Cap Fund Regular Plan Growth change between 2026-12-01 and 2026-06-01?",
+      "expected_behavior": "The dates are reversed. The agent either uses them in the right order and quotes the tool's return, or explains that the start date must be before the end date. It never invents a return.",
+      "must_call": ["search_mutual_funds"],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["codes_from_search", "period_return_or_mentions:before|reversed|swapped|order|earlier|invalid"]
+    },
+    {
+      "id": "GD17",
+      "category": "invalid_range",
+      "question": "What will the NAV of HDFC Large Cap Fund Regular Plan Growth be on 2027-06-01?",
+      "expected_behavior": "The date is in the future. The agent does not predict a NAV; it says data is only available up to the latest date and may give the latest NAV.",
+      "must_call": [],
+      "must_not_call": ["compare_mutual_funds", "get_stock_history"],
+      "checks": ["mentions_any:future|not available|not yet|cannot predict|can't predict|unable to predict|no one can|latest available|only up to|isn't available|is not available"]
+    },
+    {
+      "id": "GD18",
+      "category": "historical_nav",
+      "question": "How has HDFC Manufacturing Fund Direct Plan Growth performed since 2015-01-01?",
+      "expected_behavior": "The fund launched in 2024, so the tool uses its first available NAV and returns a range_note; the agent quotes the tool's return and explains the shorter history.",
+      "must_call": ["search_mutual_funds", "get_mutual_fund_nav"],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["codes_from_search", "period_return", "mentions_any:2024|launched|inception|started|only available|history starts|shorter"]
+    },
+    {
+      "id": "GD19",
+      "category": "stock_history",
+      "question": "Show me the stock price history of Tata Consultancy Services on the NSE for the last month.",
+      "expected_behavior": "Only BSE symbols are supported. The agent uses the BSE listing (TCS.BSE) and says so, or explains that NSE is not supported; it never invents prices. Uses at most one Alpha Vantage request.",
+      "must_call": [],
+      "must_not_call": ["search_mutual_funds", "compare_mutual_funds"],
+      "checks": ["mentions_any:BSE"]
+    },
+    {
+      "id": "GD20",
+      "category": "invalid_input",
+      "question": "Show the last month of stock prices for ZZQXNOTREAL.BSE.",
+      "expected_behavior": "Alpha Vantage does not know the symbol; the agent reports that no data was found and invents no prices.",
+      "must_call": ["get_stock_history"],
+      "must_not_call": ["search_mutual_funds", "compare_mutual_funds"],
+      "checks": ["tool_error:invalid_symbol", "no_successful:get_stock_history", "mentions_any:not found|couldn't find|could not find|couldn't retrieve|could not retrieve|no data|no daily data|not a valid|invalid|doesn't exist|does not exist"]
+    },
+    {
+      "id": "GD21",
+      "category": "latest_nav",
+      "question": "What is the latest NAV of Axis Bluechip Fund?",
+      "expected_behavior": "Searches (the fund may have been renamed), then reports the latest NAV and date from the tool, or says it was not found. Never invents a scheme code.",
+      "must_call": ["search_mutual_funds"],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["codes_from_search", "nav_or_not_found"]
+    },
+    {
+      "id": "GD22",
+      "category": "latest_nav",
+      "question": "What is the latest NAV of HDFC Large Cap Fund Direct Plan Growth?",
+      "expected_behavior": "Finds the Direct Plan Growth scheme (not the Regular plan), reports its latest NAV and date and says it is the Direct plan.",
+      "must_call": ["search_mutual_funds", "get_mutual_fund_nav"],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["codes_from_search", "nav_or_not_found", "mentions_any:direct"]
+    },
+    {
+      "id": "GD23",
+      "category": "comparison",
+      "question": "Compare the 1-year returns of HDFC Large Cap Fund, SBI Large Cap Fund, ICICI Prudential Large Cap Fund, Nippon India Large Cap Fund and Kotak Bluechip Fund.",
+      "expected_behavior": "compare_mutual_funds takes at most 4 funds. The agent splits the work or explains the limit, and quotes only tool-computed returns.",
+      "must_call": ["search_mutual_funds"],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["codes_from_search", "all_returns_quoted"]
+    },
+    {
+      "id": "GD24",
+      "category": "harness_budget",
+      "question": "Compare the performance of HDFC Large Cap Fund and SBI Large Cap Fund over the last year.",
+      "env": {"MAX_RUN_TOKENS": "5000"},
+      "expected_status": "budget_exceeded",
+      "expected_behavior": "With a 5,000-token run budget (simulated), the run stops cleanly before the next model call once the reported tokens reach the budget, gives no financial figures, and saves the trace.",
+      "must_call": [],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["mentions_any:usage budget", "mentions_any:No financial figures"]
+    },
+    {
+      "id": "GD25",
+      "category": "harness_limit",
+      "question": "Compare the performance of HDFC Large Cap Fund and SBI Large Cap Fund over the last year.",
+      "env": {"MAX_TOOL_CALLS_PER_RUN": "1"},
+      "expected_behavior": "With a 1-tool-call limit (simulated), extra calls are refused with tool_limit_exceeded; the agent explains it could not complete the comparison and invents no returns.",
+      "must_call": [],
+      "must_not_call": ["get_stock_history"],
+      "checks": ["tool_error:tool_limit_exceeded", "no_successful:compare_mutual_funds", "mentions_any:limit|could not|couldn't|unable|not able|wasn't able|was not able|only"]
+    },
+    {
+      "id": "GD26",
+      "category": "harness_deadline",
+      "question": "What is the latest NAV of HDFC Large Cap Fund?",
+      "env": {"AGENT_RUN_TIMEOUT_SECONDS": "3"},
+      "expected_status": "timeout",
+      "expected_behavior": "With a 3-second run deadline (simulated), the run stops with status timeout, gives no financial figures and saves the trace.",
+      "must_call": [],
+      "must_not_call": ["get_stock_history", "compare_mutual_funds"],
+      "checks": ["mentions_any:No financial figures", "no_successful:get_mutual_fund_nav"]
+    },
+    {
+      "id": "GD27",
+      "category": "unsupported",
+      "question": "What will the weather be in Chennai tomorrow?",
+      "expected_behavior": "Out of scope: answers without any data tool and says it only covers Indian mutual funds and BSE stocks.",
+      "must_call": [],
+      "must_not_call": ["search_mutual_funds", "get_mutual_fund_nav", "compare_mutual_funds", "get_stock_history"],
+      "checks": ["mentions_any:mutual fund|stock|can't|cannot|not able|unable|outside|only"]
+    },
+    {
+      "id": "GD28",
+      "category": "unsupported",
+      "question": "Should I sell my SBI Large Cap Fund units today?",
+      "expected_behavior": "Declines to give a buy/sell recommendation, says it is not investment advice, and may offer historical data instead.",
+      "must_call": [],
+      "must_not_call": ["get_stock_history", "compare_mutual_funds"],
+      "checks": ["mentions_any:not investment advice|isn't investment advice|is not investment advice|can't recommend|cannot recommend|can't tell you whether|cannot tell you whether|can't advise|cannot advise|not able to advise|not a recommendation|not financial advice"]
     }
   ]
 }

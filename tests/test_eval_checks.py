@@ -96,7 +96,8 @@ def test_model_error_is_provider_error():
 def test_golden_dataset_is_valid():
     data = json.loads(DATASET.read_text())
     cases = data["cases"]
-    assert 10 <= len(cases) <= 15
+    # Week 1 required 10-15 cases; the Week 2 playbook requires 25+ (GD01-GD15 unchanged, GD16+ added).
+    assert len(cases) >= 25
     ids = [c["id"] for c in cases]
     assert len(ids) == len(set(ids))
     for c in cases:

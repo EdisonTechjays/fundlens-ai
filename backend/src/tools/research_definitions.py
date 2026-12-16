@@ -10,6 +10,10 @@ from tools.stock_tools import STOCK_PERIODS
 
 FUND_PERIODS = list(PERIOD_DAYS)
 
+# Validation limits (enforced by the ToolRegistry, Week 2 Day 2)
+SCHEME_CODE = {"type": "integer", "minimum": 1, "maximum": 99999999}
+ISO_DATE = {"type": "string", "pattern": r"\d{4}-\d{2}-\d{2}"}
+
 GET_MUTUAL_FUND_NAV = {
     "type": "function",
     "function": {
@@ -24,11 +28,11 @@ GET_MUTUAL_FUND_NAV = {
         "parameters": {
             "type": "object",
             "properties": {
-                "scheme_code": {"type": "integer", "description": "Numeric MFapi.in scheme code, e.g. 102000."},
+                "scheme_code": {**SCHEME_CODE, "description": "Numeric MFapi.in scheme code (1-8 digits), e.g. 102000."},
                 "period": {"type": "string", "enum": FUND_PERIODS,
                            "description": "Relative period ending at the latest NAV date, e.g. '1y' for the last year."},
-                "start_date": {"type": "string", "description": "Start date, YYYY-MM-DD."},
-                "end_date": {"type": "string", "description": "End date, YYYY-MM-DD (defaults to the latest NAV date)."},
+                "start_date": {**ISO_DATE, "description": "Start date, YYYY-MM-DD."},
+                "end_date": {**ISO_DATE, "description": "End date, YYYY-MM-DD (defaults to the latest NAV date)."},
             },
             "required": ["scheme_code"],
             "additionalProperties": False,
@@ -49,11 +53,11 @@ COMPARE_MUTUAL_FUNDS = {
         "parameters": {
             "type": "object",
             "properties": {
-                "scheme_codes": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 4,
+                "scheme_codes": {"type": "array", "items": SCHEME_CODE, "minItems": 2, "maxItems": 4,
                                  "description": "2 to 4 numeric scheme codes."},
                 "period": {"type": "string", "enum": FUND_PERIODS, "description": "Relative period, e.g. '1y'."},
-                "start_date": {"type": "string", "description": "Start date, YYYY-MM-DD."},
-                "end_date": {"type": "string", "description": "End date, YYYY-MM-DD."},
+                "start_date": {**ISO_DATE, "description": "Start date, YYYY-MM-DD."},
+                "end_date": {**ISO_DATE, "description": "End date, YYYY-MM-DD."},
             },
             "required": ["scheme_codes"],
             "additionalProperties": False,
@@ -74,7 +78,7 @@ GET_STOCK_HISTORY = {
         "parameters": {
             "type": "object",
             "properties": {
-                "symbol": {"type": "string", "description": "BSE symbol, e.g. RELIANCE.BSE."},
+                "symbol": {"type": "string", "maxLength": 30, "description": "BSE symbol, e.g. RELIANCE.BSE."},
                 "period": {"type": "string", "enum": STOCK_PERIODS, "description": "1w, 1m, 3m or max."},
             },
             "required": ["symbol", "period"],
