@@ -19,6 +19,7 @@ from agent.agent_loop import AgentResult, run_agent
 from agent.graph_agent import run_graph_agent
 from config import load_settings
 from services.llm_service import LLMService
+from services.structured_logging import setup_logging
 from tools.tool_registry import build_default_registry
 
 
@@ -56,10 +57,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verbose", action="store_true", help="Show INFO log lines.")
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.INFO if args.verbose else logging.WARNING,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    # Week 2 Day 4: structured log lines (LOG_FORMAT=text|json), secrets redacted, to stderr.
+    settings = load_settings()
+    setup_logging(settings.log_format, logging.INFO if args.verbose else logging.WARNING, settings=settings)
 
     if args.question:
         result = ask(args.question, args.agent, not args.no_trace, args.save_trace)

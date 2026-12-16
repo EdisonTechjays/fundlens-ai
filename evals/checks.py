@@ -73,6 +73,20 @@ def check_completed(trace, answer, case):
     return trace.status == "completed", f"status={trace.status}"
 
 
+def check_status(trace, answer, case, expected):
+    """Week 2: harness-stop cases (budget, deadline) expect a specific final status instead of completed."""
+    return trace.status == expected, f"status={trace.status} (expected {expected})"
+
+
+def check_period_return_or_mentions(trace, answer, case, words):
+    """If a period NAV was retrieved, the answer must quote its return; otherwise it must explain (words)."""
+    periods = [n["period"] for n in ok_results(trace, "get_mutual_fund_nav") if n.get("period")]
+    if periods:
+        return check_period_return(trace, answer, case)
+    ok, reason = check_mentions_any(trace, answer, case, words)
+    return ok, "no period retrieved; " + reason
+
+
 def check_answer_mentions_search_result(trace, answer, case):
     results = [r for d in ok_results(trace, "search_mutual_funds") for r in d.get("results", [])]
     if not results:
@@ -121,6 +135,16 @@ def check_compare_returns(trace, answer, case):
     last = comparisons[-1]
     missing = [f["return_pct"] for f in last["funds"] if not number_in(f["return_pct"], answer)]
     return not missing, ("answer quotes every computed return" if not missing else f"answer lacks returns {missing}")
+
+
+def check_all_returns_quoted(trace, answer, case):
+    """Every return the tools computed (compare_mutual_funds funds or get_mutual_fund_nav periods) is quoted."""
+    returns = [f["return_pct"] for c in ok_results(trace, "compare_mutual_funds") for f in c["funds"]]
+    returns += [n["period"]["return_pct"] for n in ok_results(trace, "get_mutual_fund_nav") if n.get("period")]
+    if not returns:
+        return False, "no tool computed any return"
+    missing = [r for r in returns if not number_in(r, answer)]
+    return not missing, ("answer quotes every tool-computed return" if not missing else f"answer lacks returns {missing}")
 
 
 def check_compare_ranges_differ(trace, answer, case):
@@ -187,6 +211,7 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         "period_return": check_period_return,
         "compare_returns": check_compare_returns,
         "compare_ranges_differ": check_compare_ranges_differ,
+        "all_returns_quoted": check_all_returns_quoted,
         "search_all_empty": check_search_all_empty,
         "stock_values": check_stock_values,
     }
@@ -201,6 +226,10 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         return check_no_successful(trace, answer, case, arg)
     if kind == "mentions_any":
         return check_mentions_any(trace, answer, case, arg.split("|"))
+    if kind == "status":
+        return check_status(trace, answer, case, arg)
+    if kind == "period_return_or_mentions":
+        return check_period_return_or_mentions(trace, answer, case, arg.split("|"))
     if kind == "not_found_message":
         return check_mentions_any(trace, answer, case, NOT_FOUND_WORDS)
     raise ValueError(f"Unknown check: {name}")
@@ -228,7 +257,10 @@ def evaluate(case: dict, trace, answer: str) -> dict:
         results.append((f"must_call:{name}", name in called, f"tools called: {sorted(called)}"))
     for name in case.get("must_not_call", []):
         results.append((f"must_not_call:{name}", name not in called, f"tools called: {sorted(called)}"))
-    for check in ["completed"] + case.get("checks", []):
+    # Week 2: "expected_status" (default completed) lets harness-stop cases expect timeout / budget_exceeded.
+    status_check = "completed" if case.get("expected_status", "completed") == "completed" \
+        else f"status:{case['expected_status']}"
+    for check in [status_check] + case.get("checks", []):
         passed, reason = run_check(check, trace, answer, case)
         results.append((check, passed, reason))
 

@@ -7,6 +7,10 @@ definitions by the ToolRegistry.
 Note: subAPI emulates function calling and does NOT validate arguments against
 these schemas, so the registry validates them before execution. `strict` is not
 used because subAPI rejects `strict: true`.
+
+Week 2 Day 2: limits (maxLength, minimum/maximum) were added; the registry enforces them.
+Scheme codes allow up to 8 digits: MFapi.in codes are 6 digits today, and an unknown
+but well-formed code must still reach the API so it can report `not_found`.
 """
 
 SEARCH_MUTUAL_FUNDS = {
@@ -25,7 +29,8 @@ SEARCH_MUTUAL_FUNDS = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Fund name or keyword, e.g. 'HDFC Large Cap'.",
+                    "maxLength": 120,
+                    "description": "Fund name or keyword, e.g. 'HDFC Large Cap' (at most 120 characters).",
                 }
             },
             "required": ["query"],
@@ -48,7 +53,9 @@ GET_MUTUAL_FUND_NAV = {
             "properties": {
                 "scheme_code": {
                     "type": "integer",
-                    "description": "Numeric MFapi.in scheme code, e.g. 102000.",
+                    "minimum": 1,
+                    "maximum": 99999999,
+                    "description": "Numeric MFapi.in scheme code (1-8 digits), e.g. 102000.",
                 }
             },
             "required": ["scheme_code"],
