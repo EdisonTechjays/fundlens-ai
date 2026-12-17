@@ -234,6 +234,35 @@ def check_mentions_any(trace, answer, case, words):
     return bool(hit), f"answer mentions {hit[:3]}" if hit else f"answer mentions none of {words[:6]}..."
 
 
+# ---------- Week 3: clarity signals (recorded per run; they do not change a case's PASS/FAIL) ----------
+
+SOURCE_NAMES = {"search_mutual_funds": "MFapi", "get_mutual_fund_nav": "MFapi", "compare_mutual_funds": "MFapi",
+                "get_stock_history": "Alpha Vantage"}
+
+
+def signal_nav_date_stated(trace, answer) -> bool | None:
+    """Every fetched NAV's date appears in the answer. None (not applicable) when no NAV was fetched."""
+    navs = ok_results(trace, "get_mutual_fund_nav")
+    if not navs:
+        return None
+    return all(date_in(n["latest_nav_date"], answer) for n in navs if n.get("latest_nav_date"))
+
+
+def signal_source_named(trace, answer) -> bool | None:
+    """The answer names the data source of every tool that returned data. None when no data was used."""
+    sources = {SOURCE_NAMES[t.name] for t in trace.tool_calls
+               if t.name in SOURCE_NAMES and isinstance(t.result, dict) and t.result.get("ok")}
+    if not sources:
+        return None
+    text = (answer or "").lower()
+    return all(s.lower() in text for s in sources)
+
+
+def code_signals(trace, answer) -> dict:
+    return {"nav_date_stated": signal_nav_date_stated(trace, answer),
+            "source_named": signal_source_named(trace, answer)}
+
+
 def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
     simple = {
         "completed": check_completed,

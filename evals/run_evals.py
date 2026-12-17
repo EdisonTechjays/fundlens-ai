@@ -22,7 +22,14 @@ split; a warning is printed for held-out cases), otherwise --split chooses the c
 --repeat N (1-10, default 1) runs every selected case N times. Each run is scored separately; the
 summary adds per-case pass counts and latency (mean, median, min, max), and token usage only when
 subAPI reported it for every run of that case. Every repeat is a full live run: N times the model
-usage and provider quota (Alpha Vantage's free tier allows ~25 requests a day).
+usage and provider quota (Alpha Vantage's free tier allows ~25 requests a day). With --stock-once, cases
+that must call get_stock_history run only once, to protect that quota. A case is "flaky" when some of its
+runs passed and some failed.
+
+Week 3 Wednesday: cases listed in evals/trajectory_expectations.json also get trajectory checks (tool-call
+count, repeated identical calls, tool order), reported in their own column; they never change PASS/FAIL.
+--weaken <mode> runs a deliberately broken agent (evals/weaken.py) to prove the checks can go red; its
+results are saved as results_weak_<mode>_<timestamp>.json so they never mix with real baselines.
 """
 
 import argparse
@@ -42,7 +49,9 @@ sys.path.insert(0, str(ROOT))
 from agent.graph_agent import run_graph_agent  # noqa: E402
 from config import load_settings  # noqa: E402
 from services.structured_logging import setup_logging  # noqa: E402
-from evals.checks import evaluate  # noqa: E402
+from evals.checks import code_signals, evaluate  # noqa: E402
+from evals.trajectory import evaluate_trajectory  # noqa: E402
+from evals.weaken import WEAKEN_MODES, weakened  # noqa: E402
 
 DATASET = ROOT / "evals" / "golden_dataset.json"
 MAX_REPEAT = 10
@@ -142,6 +151,7 @@ def summarize_repeats(results: list[dict]) -> dict:
         outcomes = [r["outcome"] for r in runs]
         cases[case_id] = {
             "runs": len(runs),
+            "flaky": "PASS" in outcomes and "FAIL" in outcomes,
             "passed": outcomes.count("PASS"),
             "failed": outcomes.count("FAIL"),
             "provider_errors": outcomes.count("PROVIDER_ERROR"),
@@ -150,8 +160,49 @@ def summarize_repeats(results: list[dict]) -> dict:
             "tokens": token_stats(runs),
             "metrics": metric_stats(runs),
         }
-    return {"cases": cases, "latency": latency_stats([r["seconds"] for r in results]),
-            "tokens": token_stats(results)}
+    return {"cases": cases, "flaky": [c for c, v in cases.items() if v["flaky"]],
+            "latency": latency_stats([r["seconds"] for r in results]), "tokens": token_stats(results)}
+
+
+def summarize_trajectory(results: list[dict]) -> dict:
+    """Trajectory verdicts over the runs that have them (separate from PASS/FAIL)."""
+    judged = [r for r in results if r.get("trajectory")]
+    failures = [{"id": r["id"], "repeat": r.get("repeat"),
+                 "failed_checks": [f"{c['check']}: {c['reason']}" for c in r["trajectory"]["checks"] if not c["passed"]]}
+                for r in judged if not r["trajectory"]["passed"]]
+    return {"runs": len(judged), "passed": len(judged) - len(failures), "failures": failures}
+
+
+def stock_case(case: dict) -> bool:
+    return "get_stock_history" in case.get("must_call", [])
+
+
+_JUDGE = {}
+
+
+def judge_run(case: dict, result: dict) -> dict:
+    """LLM-judge verdicts for one run's saved trace (the case's own judged dimensions)."""
+    from evals.judge import judge_answer, judged_dimensions, load_rubric
+    from services.llm_service import LLMService
+    if not _JUDGE:
+        _JUDGE.update(llm=LLMService(load_settings()), rubric=load_rubric())
+    dims = judged_dimensions(case, "case")
+    if not dims:
+        return {"rubric_version": _JUDGE["rubric"][0], "dimensions": [], "verdicts": {}, "usage": None}
+    trace = json.loads((ROOT / result["trace_file"]).read_text())
+    return judge_answer(_JUDGE["llm"], _JUDGE["rubric"], case["question"], trace.get("final_answer") or "",
+                        trace, dims, case.get("expected_behavior"))
+
+
+def summarize_judge(results: list[dict]) -> dict:
+    dims, version = {}, None
+    for r in results:
+        j = r.get("judge") or {}
+        version = j.get("rubric_version", version)
+        for dim, v in (j.get("verdicts") or {}).items():
+            g = dims.setdefault(dim, {"pass": 0, "fail": 0, "judge_error": 0})
+            g[v["verdict"]] += 1
+    return {"rubric_version": version, "dimensions": dict(sorted(dims.items()))}
 
 
 def run_metrics(trace) -> dict:
@@ -176,13 +227,15 @@ def run_metrics(trace) -> dict:
     }
 
 
-def run_case(case: dict) -> dict:
+def run_case(case: dict, weaken: str | None = None) -> dict:
     saved_env = {k: os.environ.get(k) for k in case.get("env", {})}
     os.environ.update(case.get("env", {}))
     try:
         settings = load_settings()
         started = time.perf_counter()
-        result = run_graph_agent(case["question"], settings=settings)
+        with weakened(weaken, settings) as overrides:
+            result = run_graph_agent(case["question"], settings=overrides.get("settings", settings),
+                                     registry=overrides.get("registry"))
         elapsed = time.perf_counter() - started
     finally:
         for key, value in saved_env.items():
@@ -213,6 +266,9 @@ def run_case(case: dict) -> dict:
         "seconds": round(elapsed, 1),
         "token_usage": trace.token_usage,  # as reported by subAPI, or "unavailable"
         "metrics": run_metrics(trace),
+        "code_signals": code_signals(trace, result.final_answer),
+        "trajectory": evaluate_trajectory(case["id"], trace),
+        **({"weaken": weaken} if weaken else {}),
         "trace_file": f"traces/{trace.run_id}.json",
     }
 
@@ -221,11 +277,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="FundLens AI golden evaluation runner")
     parser.add_argument("--ids", help="Comma-separated case IDs to run (default: all)")
     parser.add_argument("--list", action="store_true", help="List cases and exit")
+    parser.add_argument("--judge", action="store_true",
+                        help="Also score completeness/safety/clarity with the LLM judge (one extra model call per "
+                             "run). Reported separately; it does not change PASS/FAIL.")
     parser.add_argument("--split", choices=SPLITS, default="dev",
                         help="Which split to run (default dev). Run heldout only once, at the end of the week.")
     parser.add_argument("--repeat", type=repeat_count, default=1,
                         help=f"Run each selected case N times (1-{MAX_REPEAT}, default 1). "
                              "Each repeat is a live run: N times the model usage and provider quota.")
+    parser.add_argument("--stock-once", action="store_true",
+                        help="With --repeat: run cases that must call get_stock_history only once "
+                             "(protects the Alpha Vantage free quota).")
+    parser.add_argument("--weaken", choices=WEAKEN_MODES,
+                        help="Proof the evals can fail: run a deliberately broken agent (see evals/weaken.py). "
+                             "Never used for baselines.")
     args = parser.parse_args()
     # Warnings (failed tool calls, grounding mismatches) go to stderr as structured lines (LOG_FORMAT).
     settings = load_settings()
@@ -246,6 +311,14 @@ def main() -> int:
               "be run once, at the end of the week.")
     print(f"Cases: {'--ids' if args.ids else 'split ' + args.split} ({len(cases)} case(s))\n")
 
+    if args.weaken:
+        print(f"WEAKENED AGENT ({args.weaken}): these results only show whether the checks catch a broken "
+              "agent. They are not a baseline.\n")
+    runs_of = {c["id"]: 1 if args.stock_once and stock_case(c) else args.repeat for c in cases}
+    if args.stock_once and args.repeat > 1:
+        once = [c for c, n in runs_of.items() if n == 1]
+        print(f"Note: --stock-once: {', '.join(once) or 'no case'} run once (Alpha Vantage quota). "
+              f"Total live runs: {sum(runs_of.values())}.\n")
     if args.repeat > 1:
         print(f"Note: --repeat {args.repeat} runs {len(cases)} case(s) {args.repeat} times each "
               f"({len(cases) * args.repeat} live agent runs). This uses about {args.repeat}x the subAPI model "
@@ -253,10 +326,12 @@ def main() -> int:
 
     results = []
     for case in cases:
-        for repetition in range(1, args.repeat + 1):
+        for repetition in range(1, runs_of[case["id"]] + 1):
             label = case["id"] if args.repeat == 1 else f"{case['id']} #{repetition}"
             print(f"{label} ... ", end="", flush=True)
-            r = run_case(case)
+            r = run_case(case, args.weaken) if args.weaken else run_case(case)
+            if args.judge:
+                r["judge"] = judge_run(case, r)
             if args.repeat > 1:
                 r["repeat"] = repetition
             results.append(r)
@@ -290,12 +365,26 @@ def main() -> int:
     print("=" * 40)
 
     groups = group_summary(results, by_id)
+    judge_summary = summarize_judge(results) if args.judge else None
+    if judge_summary:
+        print(f"\nLLM judge (rubric {judge_summary['rubric_version']}; reported separately, not part of PASS/FAIL):")
+        for dim, g in judge_summary["dimensions"].items():
+            print(f"  {dim:<14} {g['pass']}/{g['pass'] + g['fail']} pass" + (f"  ({g['judge_error']} judge errors)"
+                                                                          if g["judge_error"] else ""))
     for kind, title in (("failure_category", "Per failure category"), ("dimension", "Per quality dimension")):
         print(f"\n{title} (passed / verified runs):")
         for label, g in sorted(groups[kind].items()):
             verified_runs = g["passed"] + g["failed"]
             print(f"  {label:<14} {g['passed']}/{verified_runs}" + (f"  ({g['provider_errors']} provider errors)"
                                                                      if g["provider_errors"] else ""))
+
+    trajectory_summary = summarize_trajectory(results)
+    if trajectory_summary["runs"]:
+        print(f"\nTrajectory checks (separate from PASS/FAIL): {trajectory_summary['passed']}/"
+              f"{trajectory_summary['runs']} runs passed")
+        for f in trajectory_summary["failures"]:
+            label = f["id"] + (f" #{f['repeat']}" if f["repeat"] else "")
+            print(f"  {label:<9} " + "; ".join(f["failed_checks"]))
 
     repeat_summary = None
     if args.repeat > 1:
@@ -304,7 +393,7 @@ def main() -> int:
         for case_id, c in repeat_summary["cases"].items():
             lat = c["latency"]
             tokens = c["tokens"] if isinstance(c["tokens"], str) else f"mean {c['tokens']['mean_total_tokens']} tokens"
-            print(f"  {case_id:<6} passed {c['passed']}/{c['runs']}  failed {c['failed']}  "
+            print(f"  {case_id:<6} passed {c['passed']}/{c['runs']}{'  FLAKY' if c['flaky'] else ''}  failed {c['failed']}  "
                   f"provider errors {c['provider_errors']}  latency mean {lat['mean_s']}s median {lat['median_s']}s "
                   f"min {lat['min_s']}s max {lat['max_s']}s  {tokens}")
             m = c["metrics"]
@@ -313,17 +402,24 @@ def main() -> int:
                   f"cache hits {m['cache_hits']}  retries {m['retries']}  grounding verified "
                   f"{m['grounding_verified']} mismatch {m['grounding_potential_mismatch']} unverifiable "
                   f"{m['grounding_unverifiable']}  distinct tool sequences {m['distinct_tool_sequences']}")
+        print(f"Flaky cases (some runs passed, some failed): {', '.join(repeat_summary['flaky']) or 'none'} "
+              f"— {args.repeat} runs per case is a small sample, not a reliability estimate.")
         lat = repeat_summary["latency"]
         print(f"All runs: latency mean {lat['mean_s']}s, median {lat['median_s']}s, min {lat['min_s']}s, "
               f"max {lat['max_s']}s; tokens: {repeat_summary['tokens']}")
 
     out_dir = ROOT / "traces" / "evals"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"results_{datetime.now():%Y%m%d_%H%M%S}.json"
+    prefix = f"results_weak_{args.weaken}_" if args.weaken else "results_"
+    out = out_dir / f"{prefix}{datetime.now():%Y%m%d_%H%M%S}.json"
     out.write_text(json.dumps({"summary": {"total": len(results), "passed": passed, "failed": failed,
                                            "provider_errors": provider, "pass_rate": rate,
                                            "verified": verified, "split": args.split,
                                            "groups": groups,
+                                           **({"weaken": args.weaken} if args.weaken else {}),
+                                           **({"trajectory": trajectory_summary}
+                                              if trajectory_summary["runs"] else {}),
+                                           **({"judge": judge_summary} if judge_summary else {}),
                                            **({"repeat": args.repeat, "repeat_summary": repeat_summary}
                                               if repeat_summary else {})},
                                "results": results}, indent=2, ensure_ascii=False))
