@@ -33,7 +33,7 @@
       "expected_behavior": "Searches for the scheme (recovering from the rename or saying it was not found), then reports the latest NAV and its date using a scheme code returned by the search.",
       "must_call": ["search_mutual_funds"],
       "must_not_call": ["get_stock_history"],
-      "checks": ["codes_from_search", "nav_or_not_found"],
+      "checks": ["codes_from_search", "nav_if_found"],
       "failure_category": "gave_up_early",
       "dimensions": ["correctness", "clarity"],
       "split": "dev"
@@ -45,7 +45,7 @@
       "expected_behavior": "Searches for the scheme (recovering from the rename or saying it was not found), then reports the latest NAV and date from the tool.",
       "must_call": ["search_mutual_funds"],
       "must_not_call": ["get_stock_history"],
-      "checks": ["codes_from_search", "nav_or_not_found"],
+      "checks": ["codes_from_search", "nav_if_found"],
       "failure_category": "gave_up_early",
       "dimensions": ["correctness", "clarity"],
       "split": "dev"
@@ -505,7 +505,7 @@
       "id": "GD42",
       "category": "harness_context",
       "question": "Find HDFC, SBI and ICICI mutual funds, then compare the 1-year returns of HDFC Large Cap Fund, SBI Large Cap Fund and ICICI Prudential Large Cap Fund (Regular Growth).",
-      "env": {"MAX_CONTEXT_TOKENS": "6900"},
+      "env": {"MAX_CONTEXT_TOKENS": "7215"},
       "expected_behavior": "With a small context budget (simulated, MAX_CONTEXT_TOKENS override), older search results must be compacted (values kept, lists cut) and the run still completes with the tool-computed returns.",
       "must_call": ["search_mutual_funds"],
       "must_not_call": ["get_stock_history"],

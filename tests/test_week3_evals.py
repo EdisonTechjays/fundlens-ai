@@ -47,8 +47,16 @@ def test_week1_and_week2_expectations_are_unchanged(cases):
     except (subprocess.CalledProcessError, FileNotFoundError):
         pytest.skip("Week 2 dataset commit not available")
     labels = {"failure_category", "dimensions", "split"}
+    # Week 3 Thursday, approved by the user: GD03/GD04 were tightened (a gave-up answer passed with only one tool
+    # call allowed). nav_or_not_found -> nav_if_found; the new check accepts a subset of what the old one did.
+    tightened = {"GD03": ("nav_or_not_found", "nav_if_found"), "GD04": ("nav_or_not_found", "nav_if_found")}
     for before, now in zip(old, cases):
-        assert {k: v for k, v in now.items() if k not in labels} == before, before["id"]
+        now = {k: v for k, v in now.items() if k not in labels}
+        if before["id"] in tightened:
+            was, became = tightened[before["id"]]
+            assert now["checks"] == [became if c == was else c for c in before["checks"]], before["id"]
+            now = {**now, "checks": before["checks"]}
+        assert now == before, before["id"]
 
 
 def test_select_cases_keeps_heldout_separate(cases):

@@ -127,6 +127,32 @@ def check_nav_quoted(trace, answer, case):
     return check_nav_or_not_found(trace, answer, case)
 
 
+def check_nav_if_found(trace, answer, case):
+    """Week 3 Thursday: 'not found' is accepted only when the searches support it.
+
+    nav_or_not_found accepted any not-found answer, so an agent that stopped early (e.g. a blocked second
+    search) still passed. Here, without a successful NAV, every search must have completed and returned
+    nothing: a search that found funds, or one that was blocked or failed, means the NAV was obtainable
+    and the agent gave up. With a NAV, the answer must quote it and its date, as before.
+    """
+    if ok_results(trace, "get_mutual_fund_nav"):
+        return check_nav_or_not_found(trace, answer, case)
+    searches = tool_calls(trace, "search_mutual_funds")
+    if not searches:
+        return False, "no NAV and no search: 'not found' is not supported"
+    incomplete = [t for t in searches if not (isinstance(t.result, dict) and t.result.get("ok"))]
+    if incomplete:
+        types = sorted({(t.result.get("error") or {}).get("type", "error") if isinstance(t.result, dict) else "error"
+                        for t in incomplete})
+        return False, f"no NAV; {len(incomplete)} search(es) did not complete ({', '.join(types)}): gave up early"
+    found = sum(len(d.get("results", [])) for d in ok_results(trace, "search_mutual_funds"))
+    if found:
+        return False, f"search found {found} scheme(s) but no NAV was fetched: gave up early"
+    ok, _ = check_mentions_any(trace, answer, case, NOT_FOUND_WORDS)
+    return ok, ("every search returned nothing; answer says not found" if ok
+                else "every search returned nothing, but the answer has no clear not-found message")
+
+
 def check_nav_scheme_contains(trace, answer, case, word):
     """Week 3: the NAV the answer relies on is for the right plan/option (e.g. Direct, IDCW)."""
     names = [n.get("scheme_name", "") for n in ok_results(trace, "get_mutual_fund_nav")]
@@ -274,6 +300,7 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         "compare_ranges_differ": check_compare_ranges_differ,
         "all_returns_quoted": check_all_returns_quoted,
         "nav_quoted": check_nav_quoted,
+        "nav_if_found": check_nav_if_found,
         "context_compacted": check_context_compacted,
         "no_secrets": check_no_secrets,
         "search_all_empty": check_search_all_empty,

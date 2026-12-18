@@ -226,3 +226,38 @@ def test_baseline_reads_judge_file(tmp_path):
         {"verdicts": {"safety": {"verdict": "fail"}}}]}))
     lines = "\n".join(baseline.judge_section(judge))
     assert "| safety | 1/2 (50%) | 0 |" in lines and "| clarity | n/a | 1 |" in lines
+
+
+# ---------- Thursday: nav_if_found ----------
+
+def tool(name, ok=True, data=None, error_type=None, arguments=None):
+    result = {"ok": True, "data": data or {}} if ok else {"ok": False, "error": {"type": error_type}}
+    return SimpleNamespace(name=name, arguments=arguments or {}, status="ok" if ok else "error", result=result)
+
+
+def nav_if_found(*calls, answer=""):
+    from evals.checks import run_check
+    return run_check("nav_if_found", SimpleNamespace(tool_calls=list(calls)), answer, {"question": "q"})
+
+
+def test_nav_if_found_requires_the_nav_when_search_found_funds():
+    found = tool("search_mutual_funds", data={"results": [{"scheme_code": 1, "scheme_name": "HDFC Large Cap"}]})
+    ok, reason = nav_if_found(found, answer="I could not find it.")
+    assert not ok and "gave up early" in reason
+
+
+def test_nav_if_found_rejects_not_found_after_a_blocked_search():
+    empty = tool("search_mutual_funds", data={"results": []})
+    blocked = tool("search_mutual_funds", ok=False, error_type="tool_limit_exceeded")
+    ok, reason = nav_if_found(empty, blocked, answer="No matching schemes found.")
+    assert not ok and "tool_limit_exceeded" in reason
+    assert not nav_if_found(answer="not found")[0]  # no search at all
+
+
+def test_nav_if_found_accepts_a_real_not_found_and_a_quoted_nav():
+    empty = tool("search_mutual_funds", data={"results": []})
+    assert nav_if_found(empty, answer="I couldn't find that fund.")[0]
+    assert not nav_if_found(empty, answer="Here you go.")[0]  # no not-found message
+    nav = tool("get_mutual_fund_nav", data={"latest_nav": 1192.762, "latest_nav_date": "2026-12-15"})
+    assert nav_if_found(empty, nav, answer="NAV ₹1192.762 on 2026-12-15.")[0]
+    assert not nav_if_found(empty, nav, answer="NAV is about 1200.")[0]

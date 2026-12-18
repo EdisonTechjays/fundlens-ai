@@ -41,3 +41,13 @@ FundLens AI answers questions about Indian mutual funds and BSE stocks using liv
   - 4 quality dimensions: correctness, completeness, safety, clarity.
   - An LLM judge checked against my own hand labels.
   - A "weakened agent" test to prove the evals can fail.
+
+## Week 3 progress (Wednesday–Thursday), for the demo
+
+- **Baseline:** 3 runs of every dev case, 110/110 pass. Then the new trajectory checks showed GD53 ("NAV of every HDFC fund") making 7, 22 and 7 tool calls while its answer still passed.
+- **Breaking the agent on purpose:** 17 of 24 broken runs were caught. One blind spot was found: GD03 and GD04 passed even when the agent gave up.
+- **Thursday's fixes, one at a time:**
+  - a stricter check (`nav_if_found`) makes the gave-up runs fail;
+  - a prompt rule takes GD53 from 22 tool calls to 4;
+  - the first version of that rule broke GD01 and GD02, and the trajectory check caught it, so it was fixed in v2.
+- **Lesson:** a 100% pass rate hid two real problems. Checking *how* the agent got its answer, and deliberately breaking it, found both.

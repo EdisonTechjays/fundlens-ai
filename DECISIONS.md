@@ -1044,6 +1044,74 @@ No stock case was included, to protect the Alpha Vantage quota. Results are in `
 - The model and price for cost.
 - Whether trajectory checks should count toward PASS/FAIL after Thursday.
 
+## 2026-12-18 — Week 3 Thursday — Fixes for Looped and Gave-Up-Early; Limits and Retry Summary
+
+**Context:**
+- Wednesday's baseline had no failing dev cases.
+- The two biggest categories were chosen from the trajectory and weakened-agent evidence:
+  - `looped`: GD53;
+  - `gave_up_early`: GD03 and GD04 accepted a gave-up answer.
+- Each change was made on its own and measured before and after (EVALS.md §10).
+
+### Decisions
+
+1. **New check `nav_if_found` for GD03 and GD04 (approved by the user; option (a) of two).**
+   - "Not found" passes only if every search completed and returned nothing.
+   - *Why not `nav_quoted`:* the written expected behaviour allows a genuine not-found.
+   - This is a tightening: every answer the new check accepts, the old one also accepted.
+   - The dataset-unchanged test now allows exactly this one change, with a comment.
+   - Held-out GD21 is left as it is until Friday.
+2. **Agent prompt, rule v2** (one change, revised once after a regression):
+   - plain "find / list" requests only search;
+   - requests for data on many funds search once, fetch at most 3 NAVs, and ask the user to narrow the request.
+   - v1 made GD01 and GD02 fetch NAVs nobody asked for; v2 fixed that.
+3. **GD42 budget 6,900 → 7,215.**
+   - The prompt grew by about 315 estimated tokens, which pushed the measured working window from 6,700–7,150 to about 7,015–7,465.
+   - The budget moved by exactly that amount, and its checks are unchanged.
+   - *Why this is not loosening:* compaction must still fire and the run must still finish. Verified 3/3 live.
+4. **Retry counts stay unchanged until the user decides.**
+   - The traces show 0 real transient failures in 682 MFapi and 13 Alpha Vantage calls.
+   - The Week 2 review asked for MFapi 2–3 retries and an Alpha Vantage retry for non-quota transient errors. Our data gives no evidence for or against.
+
+### Summary: limits and retry policy (defaults in `backend/src/config.py`; `.env` may override)
+
+| Setting | Value | Why | Evidence |
+|---|---|---|---|
+| `MFAPI_MAX_RETRIES` | 1 (2 attempts) | transient MFapi failures: timeouts, connection errors, 429, 5xx | 0 real transient failures in 682 calls; GD12's simulated outage uses both attempts |
+| `ALPHA_VANTAGE_MAX_RETRIES` | 0 | each retry spends the ~25/day free quota; a quota reply is never retried | 13 calls, all HTTP 200 |
+| Retry backoff (MFapi / Alpha Vantage / cap) | 1 s / 2 s / 8 s, with jitter | exponential, so a short outage is not hammered | Week 2 Day 2 tests |
+| `RETRY_AFTER_MAX_SECONDS` / `RETRY_BUDGET_SECONDS` | 10 s / 30 s | never wait longer than the user would | Week 2 Day 2 tests |
+| `LLM_MAX_RETRIES` | 0 | the gateway is local; an error is reported, not retried | Week 2 |
+| `AGENT_RUN_TIMEOUT_SECONDS` | 180 | hard deadline per question | GD26 (3 s simulated) |
+| `GRAPH_AGENT_MAX_MODEL_CALLS` | 8 | the longest golden path uses 5 | dev runs: at most 5 |
+| `MAX_TOOL_CALLS_PER_TURN` / `_PER_RUN` | 6 / 15 | 4 parallel searches plus headroom; a 4-fund rename plus compare needs about 9 | GD23: 8; GD25 simulated limit |
+| `MAX_STOCK_CALLS_PER_RUN` | 3 | Alpha Vantage quota | — |
+| `MAX_IDENTICAL_TOOL_CALLS` | 2 | the second identical call is a cache hit; a third is blocked | GD53 run #2 on Wednesday (blocked repeats) |
+| `MAX_CONTEXT_TOKENS` | 24,000 | about 1.5 characters per token; compacts older tool results first | GD42 (7,215 simulated) compacts and completes |
+| `MAX_RUN_TOKENS` / `MAX_RUN_COST` | 100,000 / unset | the golden maximum is about 40k (GD23); cost is enforced only with a price | GD24 (5,000 simulated) |
+| `GROUNDING_POLICY` | `block_confirmed` | withhold an answer with a confirmed NAV or price mismatch | 0 mismatches in all dev runs |
+| Model price | unset | no price is assumed until the model is known | cost reported as unavailable |
+
+### Verification
+
+- **Offline:** 361 passed (+3 `nav_if_found` tests), 5 live tests deselected.
+- **Live, about 56 runs:**
+  - GD03/GD04 ×3: 6/6.
+  - GD53 ×3 (v1): 3/3, trajectory 3/3.
+  - GD24–26 ×3: 9/9.
+  - GD01/GD02 (v1): trajectory 0/2, the regression.
+  - GD01, GD02, GD47, GD53 ×3 (v2): 12/12, trajectory 9/9.
+  - Full dev split: 37/38 (GD42 only), trajectory 16/16.
+  - GD42 ×3 at 7,215: 3/3.
+- The held-out set was not run.
+
+### Open
+
+- The retry decision (above).
+- The model price.
+- The hand labels, then judge agreement.
+- Whether trajectory checks should count toward PASS/FAIL (suggested: yes, from Friday).
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:
