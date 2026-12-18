@@ -22,7 +22,7 @@ Open `EVALS.md` in one window and a terminal in the other. Every number below is
 ## 4:00–5:30 · Can we trust the judge? (EVALS.md §6)
 - I labelled 18 answers myself, then committed the labels *before* the judge ran.
 - Rubric v1 agreed with me no better than chance (κ ≈ −0.1), even at 72–83% raw agreement, because most answers pass.
-- I chose 3 rule changes from the disagreements. Under v2, κ is 0.60 / 0.44 / 0.22. Clarity is still weak, and EVALS.md says so.
+- I chose 3 rule changes from the disagreements. Under v2, κ is 0.60 / 0.44 / 0.22 (v2.1, a format-only change: 0.77 / 0.64 / 0.00). The judge varies between runs by about that much, and clarity is still weak. EVALS.md says so.
 
 ## 5:30–6:30 · Baseline, and proof the evals can fail (§8, §9)
 - Dev ×3: 110/110 on code checks, but trajectory found GD53 looping (7–22 tool calls).
@@ -40,9 +40,8 @@ Open `EVALS.md` in one window and a terminal in the other. Every number below is
 
 ## 9:00–10:00 · Week 2 gaps closed, and what's left
 - Retries raised (MFapi 2, Alpha Vantage 1 for transient errors only, never on quota). Trajectory counts toward PASS/FAIL. Cost per run is left blank on purpose (the gateway alias hides the model's price).
+- Fixed late on Friday: GD36 now accepts a real clarifying question (my labelling decision), and the judge's broken-JSON replies are handled (tolerant parsing plus one retry; 0 errors in the next 53 calls).
 - Known gaps (EVALS.md §5):
-  - clarity judging;
+  - clarity judging, and the judge's run-to-run noise;
   - the GD40 check;
-  - the GD36 expectation;
-  - judge non-JSON replies;
   - small samples.

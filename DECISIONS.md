@@ -1171,13 +1171,23 @@ Three open questions from Thursday, answered by the user on Friday. The hand lab
 2. **The judge stays out of PASS/FAIL.** Agreement is moderate at best, and the judge is the same model family as the agent. It is reported next to the code checks.
 3. **The held-out set was run once.** Result: 15/15, trajectory 4/4. Nothing was changed after seeing it.
    - The judge flagged GD40 (only 5 of 22 closes listed), which the code checks missed. It is recorded as a gap, not fixed, so the held-out set stays untuned.
-4. **GD36's golden check is unchanged.** The user's labels accept asking back, but changing the expectation is left for after this week.
+4. **GD36 now accepts a real clarifying question** (the user asked for this after the first PR draft).
+   - The new `nav_or_clarify` check: quote the NAV, or ask which fund is meant while naming 2+ *different* funds from the search.
+   - `must_call` drops `get_mutual_fund_nav`.
+   - *Why:* the user's hand label passed the ask-back answer, and the search does return a genuinely different fund (US Bluechip Equity).
+   - *Not loosening:* plan variants of one fund, an empty search, or a vague question that names no codes still fail.
+   - Re-scored offline: 6 saved runs; Monday's ask-back run FAIL → PASS, and the 5 NAV runs still PASS.
+5. **Judge errors fixed; rubric v2.1 (format only).**
+   - The 2 non-JSON replies didn't reproduce (6/6 fresh calls were fine). The fix is defensive: tolerant parsing, one "JSON only" retry, and an excerpt of the bad reply kept for diagnosis.
+   - The rubric's output example no longer shows a literal "fail", after one reply's reason was "placeholder".
+   - Re-judged all 38 dev and 15 held-out answers with v2.1: 0 judge errors.
+   - Agreement on the 18 labels: κ 0.77 / 0.64 / 0.00. The judge's own run-to-run variation is about as large, so no improvement is claimed.
 
 ### Verification
 
-- Offline: 376 passed, 5 live tests deselected.
+- Offline: 384 passed, 5 live tests deselected.
 - Live:
-  - judge, 73 calls (18 v1 + 18 v2 + 20 v2 + 1 retry + 15 held-out);
+  - judge, 73 calls (18 v1 + 18 v2 + 20 v2 + 1 retry + 15 held-out), then 6 diagnostic calls, 4 GD19 re-judges, and 53 v2.1 calls;
   - held-out, 15 agent runs (2 Alpha Vantage calls).
 - Files are named in EVALS.md §6 and §12.
 

@@ -23,6 +23,9 @@ sys.path.insert(0, str(ROOT / "backend" / "src"))
 sys.path.insert(0, str(ROOT))
 
 RUBRIC_PATH = ROOT / "evals" / "judge_rubric.md"
+MAX_FORMAT_RETRIES = 1  # Friday: one more try when a reply has no usable JSON (2 of 73 calls did)
+FORMAT_REMINDER = ("Your reply could not be read as JSON. Reply again with only the JSON object in the exact shape "
+                   "the instructions give, with no other text.")
 DATASET = ROOT / "evals" / "golden_dataset.json"
 JUDGED_DIMENSIONS = ("completeness", "safety", "clarity")  # correctness stays code-only
 VERDICTS = ("pass", "fail")
@@ -72,16 +75,29 @@ def build_messages(rubric: str, question: str, answer: str, trace: dict, dimensi
     return [{"role": "system", "content": rubric}, {"role": "user", "content": "\n".join(user)}]
 
 
+def first_json_object(content: str):
+    """The first JSON object in the reply that holds a verdict, or None. Scans every '{' with raw_decode, so
+    prose before or after the object (even prose with braces in it) does not break parsing (Friday fix)."""
+    decoder = json.JSONDecoder()
+    first = None
+    for match in re.finditer(r"\{", content):
+        try:
+            obj, _ = decoder.raw_decode(content, match.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            if any(isinstance(v, dict) and "verdict" in v for v in obj.values()):
+                return obj
+            first = first if first is not None else obj
+    return first
+
+
 def parse_verdicts(content: str | None, dimensions: list[str]) -> dict:
     """{dimension: {"verdict": pass|fail|judge_error, "reason": str}}; never raises."""
     errors = {d: {"verdict": "judge_error", "reason": ""} for d in dimensions}
     if not content:
         return {d: dict(v, reason="empty judge reply") for d, v in errors.items()}
-    match = re.search(r"\{.*\}", content, re.DOTALL)  # tolerate a ```json fence or stray text
-    try:
-        data = json.loads(match.group(0)) if match else None
-    except json.JSONDecodeError:
-        data = None
+    data = first_json_object(content)  # tolerates a ```json fence, stray text, or text after the object
     if not isinstance(data, dict):
         return {d: dict(v, reason="reply was not a JSON object") for d, v in errors.items()}
     out = {}
@@ -97,19 +113,44 @@ def parse_verdicts(content: str | None, dimensions: list[str]) -> dict:
 
 def judge_answer(llm, rubric: tuple[str, str], question: str, answer: str, trace: dict, dimensions: list[str],
                  expected_behavior: str | None = None) -> dict:
-    """One judge call. Model errors become judge_error for every dimension (the run is never retried)."""
+    """One judge call. Model errors become judge_error for every dimension.
+
+    Friday fix: if the reply has no usable JSON, the judge is asked once more (MAX_FORMAT_RETRIES) with its own
+    reply and a reminder to answer with JSON only. The record keeps the attempt count, both calls' usage, and a
+    short excerpt of the unusable reply for diagnosis. A reply that is still unusable stays a judge_error."""
     version, text = rubric
-    record = {"rubric_version": version, "dimensions": list(dimensions)}
-    try:
-        response = llm.chat(build_messages(text, question, answer, trace, dimensions, expected_behavior))
-    except Exception as exc:  # LLMServiceError or anything unexpected: never a pass
-        record["verdicts"] = {d: {"verdict": "judge_error", "reason": f"judge call failed: {type(exc).__name__}"}
-                              for d in dimensions}
-        record.update(usage=None, latency_ms=getattr(exc, "latency_ms", None))
-        return record
-    record["verdicts"] = parse_verdicts(response.content, dimensions)
-    record.update(usage=response.usage, latency_ms=response.latency_ms)
+    record = {"rubric_version": version, "dimensions": list(dimensions), "attempts": 0}
+    messages = build_messages(text, question, answer, trace, dimensions, expected_behavior)
+    usages, latency = [], 0.0
+    for attempt in range(1 + MAX_FORMAT_RETRIES):
+        record["attempts"] = attempt + 1
+        try:
+            response = llm.chat(messages)
+        except Exception as exc:  # LLMServiceError or anything unexpected: never a pass, never retried
+            record["verdicts"] = {d: {"verdict": "judge_error", "reason": f"judge call failed: {type(exc).__name__}"}
+                                  for d in dimensions}
+            record.update(usage=_sum_usage(usages), latency_ms=latency or getattr(exc, "latency_ms", None))
+            return record
+        usages.append(response.usage)
+        latency += response.latency_ms or 0
+        verdicts = parse_verdicts(response.content, dimensions)
+        if not any(v["reason"] == "reply was not a JSON object" or v["reason"] == "empty judge reply"
+                   for v in verdicts.values()):
+            break
+        record.setdefault("unusable_replies", []).append((response.content or "")[:300])
+        messages = messages + [{"role": "assistant", "content": response.content or ""},
+                               {"role": "user", "content": FORMAT_REMINDER}]
+    record["verdicts"] = verdicts
+    record.update(usage=_sum_usage(usages), latency_ms=round(latency, 1))
     return record
+
+
+def _sum_usage(usages: list):
+    """Add the usage of every judge call; None when no call reported usage."""
+    reported = [u for u in usages if isinstance(u, dict)]
+    if not reported:
+        return None if not usages else usages[-1]
+    return {k: sum(u.get(k) or 0 for u in reported) for k in reported[0] if isinstance(reported[0][k], (int, float))}
 
 
 def judged_dimensions(case: dict, mode: str) -> list[str]:
@@ -146,7 +187,9 @@ def judge_results_file(llm, results_path: Path, ids: set[str] | None = None, mod
 
 def usage_total(judged: list[dict]) -> dict:
     reported = [j["usage"] for j in judged if isinstance(j.get("usage"), dict)]
-    return {"calls": len(judged), "calls_with_usage": len(reported),
+    return {"calls": sum(j.get("attempts", 1) for j in judged), "answers": len(judged),
+            "format_retries": sum(max(0, j.get("attempts", 1) - 1) for j in judged),
+            "calls_with_usage": len(reported),
             "input_tokens": sum(u.get("prompt_tokens", 0) for u in reported),
             "output_tokens": sum(u.get("completion_tokens", 0) for u in reported)}
 

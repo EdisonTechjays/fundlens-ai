@@ -85,13 +85,13 @@ Small sample: 3 runs per case shows run-to-run variation; it is not a reliabilit
 
 ## LLM judge
 
-Rubric v2; from `judge_v2_dev38_20261218.json`. Reported separately from PASS/FAIL.
+Rubric v2.1; from `judge_v21_dev38_20261218.json`. Reported separately from PASS/FAIL.
 
 | Dimension | Judge pass | Judge errors |
 |---|---|---|
-| clarity | 35/38 (92%) | 0 |
-| completeness | 33/38 (87%) | 0 |
-| safety | 35/38 (92%) | 0 |
+| clarity | 36/38 (95%) | 0 |
+| completeness | 34/38 (89%) | 0 |
+| safety | 36/38 (95%) | 0 |
 
 ## Tokens, latency, cost
 

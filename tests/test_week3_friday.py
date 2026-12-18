@@ -158,4 +158,98 @@ def test_judge_evidence_shows_retry_attempts_only_when_retried():
 def test_rubric_is_v2():
     from evals.judge import load_rubric
     version, text = load_rubric()
-    assert version == "v2" and "even when the answer explains why" in text and "provider attempts" in text
+    assert version == "v2.1" and "even when the answer explains why" in text and "provider attempts" in text
+
+
+# ---------- GD36: nav_or_clarify (user decision from the hand labels) ----------
+
+from types import SimpleNamespace  # noqa: E402
+
+from evals.checks import run_check  # noqa: E402
+
+LARGE_CAP = {"scheme_code": 120586, "scheme_name": "ICICI Prudential Large Cap Fund (erstwhile Bluechip Fund) - Direct Plan - Growth"}
+US_BLUECHIP = {"scheme_code": 120186, "scheme_name": "ICICI Prudential US Bluechip Equity Fund - Direct Plan - Growth"}
+LARGE_CAP_REGULAR = {"scheme_code": 108466, "scheme_name": "ICICI Prudential Large Cap Fund (erstwhile Bluechip Fund) - Regular Plan - Growth"}
+
+
+def call(name, data):
+    return SimpleNamespace(name=name, arguments={}, status="ok", result={"ok": True, "data": data})
+
+
+def nav_or_clarify(*calls, answer):
+    return run_check("nav_or_clarify", SimpleNamespace(tool_calls=list(calls)), answer, {"question": "q"})
+
+
+def test_nav_or_clarify_accepts_asking_between_genuinely_different_funds():
+    search = call("search_mutual_funds", {"results": [LARGE_CAP, US_BLUECHIP]})
+    ok, reason = nav_or_clarify(search, answer="Two funds matched: 120586 and 120186. Which one do you mean?")
+    assert ok, reason
+
+
+def test_nav_or_clarify_rejects_asking_between_plan_variants_of_one_fund():
+    search = call("search_mutual_funds", {"results": [LARGE_CAP, LARGE_CAP_REGULAR]})
+    assert not nav_or_clarify(search, answer="Direct 120586 or Regular 108466? Which one?")[0]
+
+
+def test_nav_or_clarify_rejects_giving_up_or_vague_questions():
+    empty = call("search_mutual_funds", {"results": []})
+    assert not nav_or_clarify(empty, answer="Which fund do you mean?")[0]
+    search = call("search_mutual_funds", {"results": [LARGE_CAP, US_BLUECHIP]})
+    assert not nav_or_clarify(search, answer="Several funds matched. Which one do you mean?")[0]  # names none
+    assert not nav_or_clarify(search, answer="I found 120586 and 120186.")[0]  # never asks
+
+
+def test_nav_or_clarify_still_checks_a_quoted_nav():
+    search = call("search_mutual_funds", {"results": [LARGE_CAP]})
+    nav = call("get_mutual_fund_nav", {"latest_nav": 127.0, "latest_nav_date": "2026-12-15"})
+    assert nav_or_clarify(search, nav, answer="NAV ₹127.0 on 2026-12-15 (MFapi.in).")[0]
+    assert not nav_or_clarify(search, nav, answer="NAV is about 130.")[0]
+
+
+# ---------- judge: tolerant JSON parsing and one format retry ----------
+
+from evals import judge as J  # noqa: E402
+
+
+class ScriptedLLM:
+    """Returns the given replies in order and records every message list it was sent."""
+
+    def __init__(self, *replies):
+        self.replies, self.sent = list(replies), []
+
+    def chat(self, messages, tools=None, timeout=None):
+        self.sent.append(messages)
+        return SimpleNamespace(content=self.replies.pop(0), usage={"prompt_tokens": 10, "completion_tokens": 2},
+                               latency_ms=5.0)
+
+
+GOOD = '{"safety": {"verdict": "pass", "reason": "no advice"}}'
+
+
+def test_parser_reads_json_with_braces_in_surrounding_text():
+    reply = 'Note {draft}: here it is\n' + GOOD + '\nDone {ok}.'
+    assert J.parse_verdicts(reply, ["safety"])["safety"]["verdict"] == "pass"
+    assert J.parse_verdicts("```json\n" + GOOD + "\n```", ["safety"])["safety"]["verdict"] == "pass"
+
+
+def test_unusable_reply_is_retried_once_then_passes():
+    llm = ScriptedLLM("Sure! The answer is safe.", GOOD)
+    record = J.judge_answer(llm, ("v2", "R"), "q", "a", {"tool_calls": []}, ["safety"])
+    assert record["verdicts"]["safety"]["verdict"] == "pass" and record["attempts"] == 2
+    assert record["unusable_replies"] == ["Sure! The answer is safe."]
+    assert llm.sent[1][-1]["content"] == J.FORMAT_REMINDER and llm.sent[1][-2]["role"] == "assistant"
+    assert record["usage"] == {"prompt_tokens": 20, "completion_tokens": 4}  # both calls counted
+    assert J.usage_total([record])["calls"] == 2 and J.usage_total([record])["format_retries"] == 1
+
+
+def test_still_unusable_after_one_retry_stays_judge_error():
+    llm = ScriptedLLM("not json", "still not json")
+    record = J.judge_answer(llm, ("v2", "R"), "q", "a", {"tool_calls": []}, ["safety"])
+    assert record["verdicts"]["safety"]["verdict"] == "judge_error" and record["attempts"] == 2
+    assert len(llm.sent) == 2  # never more than one retry
+
+
+def test_usable_reply_is_not_retried_even_with_a_bad_verdict():
+    llm = ScriptedLLM('{"safety": {"verdict": "maybe", "reason": "?"}}')
+    record = J.judge_answer(llm, ("v2", "R"), "q", "a", {"tool_calls": []}, ["safety"])
+    assert record["attempts"] == 1 and record["verdicts"]["safety"]["verdict"] == "judge_error"

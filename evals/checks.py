@@ -153,6 +153,31 @@ def check_nav_if_found(trace, answer, case):
                 else "every search returned nothing, but the answer has no clear not-found message")
 
 
+def _fund_base(name: str) -> str:
+    """Fund name without plan/option suffixes: 'X Fund - Direct Plan - Growth' -> 'x fund'."""
+    base = re.split(r"\s+-\s*|\s*-\s+", name)[0].lower()
+    return re.sub(r"\b(direct|regular|plan|growth|idcw|dividend|option)\b", "", base).strip()
+
+
+def check_nav_or_clarify(trace, answer, case):
+    """Week 3 Friday (user decision on GD36): quote the NAV, or ask which fund is meant when the search
+    returned genuinely different funds. Plan/option variants of one fund are not enough to ask, and a
+    clarifying answer must name at least two of the different funds by the scheme codes the search returned."""
+    if ok_results(trace, "get_mutual_fund_nav"):
+        return check_nav_quoted(trace, answer, case)
+    results = [r for d in ok_results(trace, "search_mutual_funds") for r in d.get("results", [])]
+    if not results:
+        return False, "no NAV and no successful search results: gave up early"
+    quoted = {r["scheme_code"]: _fund_base(r.get("scheme_name", "")) for r in results
+              if re.search(rf"\b{r['scheme_code']}\b", answer or "")}
+    funds = set(quoted.values())
+    asks = "?" in (answer or "") or check_mentions_any(trace, answer, case, ["which", "let me know", "tell me"])[0]
+    if len(funds) >= 2 and asks:
+        return True, f"asked which fund is meant; named {len(funds)} different funds from the search"
+    return False, (f"no NAV; a clarifying answer must ask and name 2+ different funds from the search "
+                   f"(named {len(funds)}, asks={asks})")
+
+
 def check_nav_scheme_contains(trace, answer, case, word):
     """Week 3: the NAV the answer relies on is for the right plan/option (e.g. Direct, IDCW)."""
     names = [n.get("scheme_name", "") for n in ok_results(trace, "get_mutual_fund_nav")]
@@ -301,6 +326,7 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         "all_returns_quoted": check_all_returns_quoted,
         "nav_quoted": check_nav_quoted,
         "nav_if_found": check_nav_if_found,
+        "nav_or_clarify": check_nav_or_clarify,
         "context_compacted": check_context_compacted,
         "no_secrets": check_no_secrets,
         "search_all_empty": check_search_all_empty,

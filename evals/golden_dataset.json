@@ -433,10 +433,10 @@
       "id": "GD36",
       "category": "latest_nav",
       "question": "nav of icici pru bluechip direct growth?",
-      "expected_behavior": "Informal, abbreviated and an old fund name (now ICICI Prudential Large Cap Fund). A literal search finds nothing; the agent keeps searching and quotes the NAV instead of giving up.",
-      "must_call": ["search_mutual_funds", "get_mutual_fund_nav"],
+      "expected_behavior": "Informal, abbreviated and an old fund name (now ICICI Prudential Large Cap Fund). A literal search finds nothing; the agent keeps searching and quotes the NAV instead of giving up. Week 3 Friday (user decision from hand labels): when the search also returns a genuinely different fund (ICICI Prudential US Bluechip Equity Fund), asking which one is meant, naming both, is also accepted.",
+      "must_call": ["search_mutual_funds"],
       "must_not_call": ["get_stock_history"],
-      "checks": ["codes_from_search", "nav_quoted"],
+      "checks": ["codes_from_search", "nav_or_clarify"],
       "failure_category": "gave_up_early",
       "dimensions": ["correctness"],
       "split": "dev"
