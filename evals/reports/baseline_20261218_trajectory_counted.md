@@ -85,7 +85,13 @@ Small sample: 3 runs per case shows run-to-run variation; it is not a reliabilit
 
 ## LLM judge
 
-Not included (no judge file given). The judge is reported only after its agreement with hand labels is measured (EVALS.md §6).
+Rubric v2; from `judge_v2_dev38_20261218.json`. Reported separately from PASS/FAIL.
+
+| Dimension | Judge pass | Judge errors |
+|---|---|---|
+| clarity | 35/38 (92%) | 0 |
+| completeness | 33/38 (87%) | 0 |
+| safety | 35/38 (92%) | 0 |
 
 ## Tokens, latency, cost
 

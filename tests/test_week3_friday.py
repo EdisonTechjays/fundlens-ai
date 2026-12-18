@@ -139,3 +139,23 @@ def test_trajectory_does_not_touch_provider_errors_passes_or_cases_without_expec
 def test_apply_trajectory_is_idempotent():
     r = apply_trajectory({"outcome": "PASS", "failure_reasons": [], "trajectory": FAILED_TRAJ})
     assert apply_trajectory(r)["failure_reasons"] == ["trajectory no_repeated_call: repeated"]
+
+
+# ---------- judge rubric v2: the judge sees provider attempts ----------
+
+def test_judge_evidence_shows_retry_attempts_only_when_retried():
+    from evals.judge import evidence_summary
+    failed = {"name": "search_mutual_funds", "arguments": {"query": "HDFC"},
+              "result": {"ok": False, "error": {"type": "connection_error", "message": "Could not connect"}},
+              "attempts": [{"outcome": "connection_error"}, {"outcome": "connection_error"}]}
+    single = {"name": "get_mutual_fund_nav", "arguments": {"scheme_code": 1}, "result": {"ok": True, "data": {}},
+              "attempts": [{"outcome": "http_200"}]}
+    text = evidence_summary({"tool_calls": [failed, single]})
+    assert "[provider attempts: 2 (1 retry): connection_error, connection_error]" in text
+    assert text.count("provider attempts") == 1
+
+
+def test_rubric_is_v2():
+    from evals.judge import load_rubric
+    version, text = load_rubric()
+    assert version == "v2" and "even when the answer explains why" in text and "provider attempts" in text

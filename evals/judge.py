@@ -53,6 +53,10 @@ def evidence_summary(trace: dict) -> str:
             body = f"ERROR {error.get('type')}: {str(error.get('message', ''))[:200]}"
         else:
             body = str(result)[:200]
+        attempts = call.get("attempts") or []
+        if len(attempts) > 1:  # rubric v2: lets the judge check claims about retries
+            outcomes = ", ".join(str(a.get("outcome")) for a in attempts)
+            body += f" [provider attempts: {len(attempts)} ({len(attempts) - 1} retr{'y' if len(attempts) == 2 else 'ies'}): {outcomes}]"
         lines.append(f"- {call.get('name')}({json.dumps(call.get('arguments'), ensure_ascii=False)}) -> {body}")
     text = "\n".join(lines) or "(no tools were called)"
     return text if len(text) <= MAX_EVIDENCE_CHARS else text[:MAX_EVIDENCE_CHARS] + TRUNCATION_NOTE
