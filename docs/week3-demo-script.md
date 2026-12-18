@@ -16,7 +16,7 @@ Open `EVALS.md` in one window and a terminal in the other. Every number below is
 ## 2:30–4:00 · Three kinds of grader
 - **Code checks** compare every NAV and return against the tool data from the same run (`evals/checks.py`).
 - **Trajectory checks** look at *how* the agent got there: tool-call count, repeated calls, tool order (`evals/trajectory_expectations.json`). Since today they count toward PASS/FAIL.
-- **LLM judge** scores completeness, safety and clarity (`evals/judge_rubric.md`, v2).
+- **LLM judge** scores completeness, safety and clarity (`evals/judge_rubric.md`, v2.1).
 - Show the judge rubric and one hand-labelled answer in `evals/labels/tuesday_sheet.md`.
 
 ## 4:00–5:30 · Can we trust the judge? (EVALS.md §6)
