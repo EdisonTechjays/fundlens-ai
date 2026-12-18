@@ -27,7 +27,9 @@ that must call get_stock_history run only once, to protect that quota. A case is
 runs passed and some failed.
 
 Week 3 Wednesday: cases listed in evals/trajectory_expectations.json also get trajectory checks (tool-call
-count, repeated identical calls, tool order), reported in their own column; they never change PASS/FAIL.
+count, repeated identical calls, tool order), reported in their own column. Since Week 3 Friday a failed
+trajectory check also turns a code-check PASS into FAIL (evals/trajectory.py apply_trajectory); the
+code-check outcome is kept as "code_outcome".
 --weaken <mode> runs a deliberately broken agent (evals/weaken.py) to prove the checks can go red; its
 results are saved as results_weak_<mode>_<timestamp>.json so they never mix with real baselines.
 """
@@ -50,7 +52,7 @@ from agent.graph_agent import run_graph_agent  # noqa: E402
 from config import load_settings  # noqa: E402
 from services.structured_logging import setup_logging  # noqa: E402
 from evals.checks import code_signals, evaluate  # noqa: E402
-from evals.trajectory import evaluate_trajectory  # noqa: E402
+from evals.trajectory import apply_trajectory, evaluate_trajectory  # noqa: E402
 from evals.weaken import WEAKEN_MODES, weakened  # noqa: E402
 
 DATASET = ROOT / "evals" / "golden_dataset.json"
@@ -246,7 +248,7 @@ def run_case(case: dict, weaken: str | None = None) -> dict:
 
     trace = result.trace
     verdict = evaluate(case, trace, result.final_answer)
-    return {
+    return apply_trajectory({
         "id": case["id"],
         "category": case["category"],
         "failure_category": case.get("failure_category"),
@@ -270,7 +272,7 @@ def run_case(case: dict, weaken: str | None = None) -> dict:
         "trajectory": evaluate_trajectory(case["id"], trace),
         **({"weaken": weaken} if weaken else {}),
         "trace_file": f"traces/{trace.run_id}.json",
-    }
+    })
 
 
 def main() -> int:
@@ -334,7 +336,7 @@ def main() -> int:
                 r["judge"] = judge_run(case, r)
             if args.repeat > 1:
                 r["repeat"] = repetition
-            results.append(r)
+            results.append(apply_trajectory(r))
             print(f"{r['outcome']:<14} {r['seconds']:>5}s  tools={len(r['actual']['tool_sequence'])}  "
                   f"model_calls={r['actual']['model_calls']}  ({case['category']})")
 
@@ -380,7 +382,7 @@ def main() -> int:
 
     trajectory_summary = summarize_trajectory(results)
     if trajectory_summary["runs"]:
-        print(f"\nTrajectory checks (separate from PASS/FAIL): {trajectory_summary['passed']}/"
+        print(f"\nTrajectory checks (counted in PASS/FAIL): {trajectory_summary['passed']}/"
               f"{trajectory_summary['runs']} runs passed")
         for f in trajectory_summary["failures"]:
             label = f["id"] + (f" #{f['repeat']}" if f["repeat"] else "")

@@ -145,8 +145,8 @@ def test_mfapi_timeout_retried_then_exhausted(registry):
                              lambda *a, **k: (_ for _ in ()).throw(requests.Timeout("slow")))
     error = error_of(execution)
     assert error["type"] == "timeout" and error["category"] == "timeout" and error["retryable"] is True
-    assert error["attempts"] == 2 and get.call_count == 2
-    assert [a["decision"] for a in execution.attempts] == ["retry", "give_up_retries_exhausted"]
+    assert error["attempts"] == 3 and get.call_count == 3  # MFAPI_MAX_RETRIES=2 (Week 3)
+    assert [a["decision"] for a in execution.attempts] == ["retry", "retry", "give_up_retries_exhausted"]
 
 
 def test_mfapi_retry_success_after_temporary_failure(registry):
@@ -161,7 +161,7 @@ def test_mfapi_http_429_is_rate_limited_and_retried(registry):
                              lambda *a, **k: fake_http_response(status_code=429))
     error = error_of(execution)
     assert error["type"] == "rate_limited" and error["category"] == "rate_limit" and error["retryable"] is True
-    assert get.call_count == 2
+    assert get.call_count == 3
 
 
 @pytest.mark.parametrize("status", [500, 503])
@@ -170,7 +170,7 @@ def test_mfapi_5xx_is_provider_error_and_retryable(registry, status):
                              lambda *a, **k: fake_http_response(status_code=status))
     error = error_of(execution)
     assert error["type"] == "http_error" and error["category"] == "provider" and error["retryable"] is True
-    assert f"HTTP {status}" in error["message"] and get.call_count == 2
+    assert f"HTTP {status}" in error["message"] and get.call_count == 3
 
 
 def test_mfapi_4xx_is_permanent(registry):
@@ -219,7 +219,7 @@ def test_alpha_vantage_http_429_is_rate_limited_and_not_retried_by_default(regis
     execution, get = execute(registry, "get_stock_history", {"symbol": "RELIANCE.BSE", "period": "1m"},
                              lambda *a, **k: fake_http_response(status_code=429), target=AV_HTTP)
     error = error_of(execution)
-    assert error["type"] == "rate_limited" and get.call_count == 1  # ALPHA_VANTAGE_MAX_RETRIES=0
+    assert error["type"] == "rate_limited" and get.call_count == 1  # 429 is never retried for Alpha Vantage (quota)
     assert SECRET not in json.dumps(execution.result) + json.dumps(execution.attempts)
 
 
@@ -455,9 +455,9 @@ def test_timeout_event_recorded(run_graph):
                    respond_text("MFapi.in timed out; no NAV is available.")])
     result = run_graph(llm)
     timeouts = [e for e in result.trace.events if e["event"] == "provider_attempt_failed" and e["outcome"] == "timeout"]
-    assert len(timeouts) == 2  # first attempt + one retry
+    assert len(timeouts) == 3  # first attempt + two retries (MFAPI_MAX_RETRIES=2)
     assert timeouts[-1]["decision"] == "give_up_retries_exhausted"
-    assert "attempts=timeout,timeout" in result.trace.render_text()
+    assert "attempts=timeout,timeout,timeout" in result.trace.render_text()
 
 
 def test_trace_never_contains_alpha_vantage_key(settings):

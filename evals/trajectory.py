@@ -5,8 +5,11 @@ the path: how many tool calls, whether an identical call was repeated, and the o
 
 They apply to the cases whose failure_category is about the path (looped, wrong_tool, gave_up_early),
 listed in evals/trajectory_expectations.json. That file is separate from golden_dataset.json, so no
-existing case or expectation changes, and the trajectory verdict is reported in its own column: it does
-not change a run's PASS / FAIL outcome.
+existing case or expectation changes.
+
+Week 3 Friday (user decision): a failed trajectory check now counts. apply_trajectory() turns a run that
+passed its code checks into FAIL when its trajectory failed, and keeps the code-check outcome in
+"code_outcome". A PROVIDER_ERROR stays a PROVIDER_ERROR (it is not the agent's fault).
 
 Checks (strings, like evals/checks.py):
   max_tool_calls:<n>   at most n tool calls in the run (no wandering)
@@ -82,3 +85,16 @@ def evaluate_trajectory(case_id: str, trace, expectations: dict[str, list[str]] 
     calls = _calls(trace)
     results = [{"check": c, **dict(zip(("passed", "reason"), run_trajectory_check(c, calls)))} for c in checks]
     return {"passed": all(r["passed"] for r in results), "checks": results}
+
+
+def apply_trajectory(result: dict) -> dict:
+    """Count the trajectory verdict in a run result's outcome (Week 3 Friday). Idempotent; returns result."""
+    if "code_outcome" in result:
+        return result
+    result["code_outcome"] = result["outcome"]
+    trajectory = result.get("trajectory")
+    if result["outcome"] == "PASS" and trajectory and not trajectory["passed"]:
+        result["outcome"] = "FAIL"
+        result["failure_reasons"] = list(result.get("failure_reasons", [])) + [
+            f"trajectory {c['check']}: {c['reason']}" for c in trajectory["checks"] if not c["passed"]]
+    return result

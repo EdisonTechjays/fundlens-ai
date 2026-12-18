@@ -100,14 +100,18 @@ def saved(module, pattern="results_*.json"):
     return json.loads(next((module.ROOT / "traces" / "evals").glob(pattern)).read_text())
 
 
-def test_trajectory_failure_does_not_change_pass_fail(run_evals, monkeypatch, capsys):
+def test_trajectory_failure_turns_pass_into_fail(run_evals, monkeypatch, capsys):
+    # Week 3 Friday (user decision): trajectory checks count toward PASS/FAIL.
     monkeypatch.setattr(run_evals, "run_case", lambda case: fake_result(case, traj_passed=False))
     monkeypatch.setattr(sys, "argv", ["run_evals.py", "--ids", "GD10"])
-    assert run_evals.main() == 0
+    run_evals.main()
     out = capsys.readouterr().out
-    assert "Passed:          1" in out and "Trajectory checks (separate from PASS/FAIL): 0/1" in out
-    summary = saved(run_evals)["summary"]
-    assert summary["passed"] == 1 and summary["trajectory"]["failures"][0]["id"] == "GD10"
+    assert "Failed:          1" in out and "Trajectory checks (counted in PASS/FAIL): 0/1" in out
+    data = saved(run_evals)
+    assert data["summary"]["failed"] == 1 and data["summary"]["trajectory"]["failures"][0]["id"] == "GD10"
+    result = data["results"][0]
+    assert result["outcome"] == "FAIL" and result["code_outcome"] == "PASS"
+    assert any(r.startswith("trajectory max_tool_calls:0") for r in result["failure_reasons"])
 
 
 def test_flaky_cases_are_flagged(run_evals, monkeypatch, capsys):

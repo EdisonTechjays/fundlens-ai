@@ -1112,6 +1112,52 @@ No stock case was included, to protect the Alpha Vantage quota. Results are in `
 - The hand labels, then judge agreement.
 - Whether trajectory checks should count toward PASS/FAIL (suggested: yes, from Friday).
 
+## 2026-12-18 — Week 3 Friday — Retries Raised, Trajectory Counts, Cost Left Blank
+
+### Context
+
+Three open questions from Thursday, answered by the user on Friday. The hand labels and judge agreement are still in progress, and the held-out run comes after them.
+
+### Decisions
+
+1. **Raise provider retries (Week 2 review gap).**
+   - `MFAPI_MAX_RETRIES`: 1 → 2.
+   - `ALPHA_VANTAGE_MAX_RETRIES`: 0 → 1. Transient errors only: timeouts, connection errors and HTTP 500/502/503/504.
+   - Alpha Vantage never retries a quota reply:
+     - HTTP 200 "Note"/"Information" bodies were never retried;
+     - HTTP 429 is now excluded through a per-provider `retryable_status` on `RetryPolicy` (MFapi still retries 429).
+   - *Evidence:* 0 real transient failures in 682 MFapi and 13 Alpha Vantage calls. This is robustness the reviewer asked for, not a measured fix.
+   - *Trade-off:* the 30 s retry budget is unchanged, so full timeouts get fewer retries than the setting suggests:
+     - MFapi: one retry after a 10 s timeout;
+     - Alpha Vantage: none after a 15 s timeout.
+
+     The extra attempts help with fast failures. Each Alpha Vantage retry spends free quota, which is why it gets only one.
+   - **Note for local runs:** `.env` sets `MFAPI_MAX_RETRIES` (its value was not read here). A non-empty value overrides the new default.
+2. **Trajectory checks count toward PASS/FAIL.**
+   - `apply_trajectory()` turns a code-check PASS into FAIL when a trajectory check fails.
+   - The code-check outcome is kept as `code_outcome`.
+   - PROVIDER_ERROR is unchanged.
+   - Re-scored offline: Wednesday's baseline goes from 110/110 to 107/110 (GD53's three looping runs). Thursday's post-fix run stays at 37/38. No golden expectation or trajectory limit changed.
+3. **Cost per run stays blank.**
+   - The gateway's `claude` alias does not identify the model or its pricing tier, and no price is assumed.
+   - This is recorded as a known gap. Token counts are reported instead.
+
+### Updated rows of the limits and retry table (Thursday)
+
+| Setting | Value | Why |
+|---|---|---|
+| `MFAPI_MAX_RETRIES` | 2 (up to 3 attempts, within the 30 s budget) | Week 2 review; transient failures only |
+| `ALPHA_VANTAGE_MAX_RETRIES` | 1 (timeouts, connection errors, 5xx; never 429 or quota bodies) | Week 2 review; protects the ~25/day quota |
+| Model price | unset, by decision | the alias hides the model and its tier |
+
+### Verification
+
+- Offline: 374 passed, 5 live tests deselected:
+  - 10 new retry tests and 3 trajectory tests in `tests/test_week3_friday.py`;
+  - 9 existing tests moved from 2 to 3 attempts;
+  - the Wednesday "does not change PASS/FAIL" test was replaced by "turns PASS into FAIL".
+- No live runs were made for these changes.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:

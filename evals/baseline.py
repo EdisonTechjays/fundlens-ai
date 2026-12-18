@@ -19,6 +19,9 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from evals.trajectory import apply_trajectory  # noqa: E402
+
 REPORTS = ROOT / "evals" / "reports"
 
 
@@ -31,7 +34,7 @@ def load_runs(paths: list[Path]) -> list[dict]:
         for r in data["results"]:
             if r.get("split", "dev") != "dev":
                 raise SystemExit(f"{path.name} contains held-out case {r['id']}; a baseline uses dev only")
-            runs.append(r)
+            runs.append(apply_trajectory(r))  # Week 3 Friday: trajectory counts in PASS/FAIL
     return runs
 
 
@@ -111,7 +114,7 @@ def build_report(runs: list[dict], sources: list[str], judge_file: Path | None =
                    f"{' flaky' if case_id in flaky else ''} | {' '.join(o)} |")
     traj = [r for r in runs if r.get("trajectory")]
     traj_fail = [r for r in traj if not r["trajectory"]["passed"]]
-    out += ["", "## Trajectory checks (separate from PASS/FAIL)", "",
+    out += ["", "## Trajectory checks (counted in PASS/FAIL since Week 3 Friday)", "",
             f"{rate(len(traj) - len(traj_fail), len(traj))} runs passed." if traj
             else "No trajectory verdicts in these results (recorded from Week 3 Wednesday onward)."]
     for r in traj_fail:

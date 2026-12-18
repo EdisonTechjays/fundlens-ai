@@ -30,11 +30,11 @@ _DEFAULTS = {
     "ALPHA_VANTAGE_BASE_URL": "https://www.alphavantage.co",
     "ALPHA_VANTAGE_TIMEOUT_SECONDS": "15",
     # Friday: retry transient MFapi.in failures (timeouts, connection errors, HTTP 5xx)
-    "MFAPI_MAX_RETRIES": "1",
+    "MFAPI_MAX_RETRIES": "2",  # Week 3: raised from 1 after the Week 2 review
     "MFAPI_RETRY_BACKOFF_SECONDS": "1",
     # Week 2 Day 2: timeouts and the shared retry policy (services/retry.py)
     "LLM_CONNECT_TIMEOUT_SECONDS": "10",
-    "ALPHA_VANTAGE_MAX_RETRIES": "0",
+    "ALPHA_VANTAGE_MAX_RETRIES": "1",  # Week 3: transient errors only, never a quota reply
     "ALPHA_VANTAGE_RETRY_BACKOFF_SECONDS": "2",
     "RETRY_MAX_BACKOFF_SECONDS": "8",
     "RETRY_AFTER_MAX_SECONDS": "10",
@@ -79,11 +79,11 @@ class Settings:
     alpha_vantage_api_key: str = field(default="", repr=False)  # never printed or logged
     alpha_vantage_base_url: str = "https://www.alphavantage.co"
     alpha_vantage_timeout_seconds: float = 15
-    mfapi_max_retries: int = 1
+    mfapi_max_retries: int = 2
     mfapi_retry_backoff_seconds: float = 1.0
     # Week 2 Day 2: timeouts and retry policy
     llm_connect_timeout_seconds: float = 10.0
-    alpha_vantage_max_retries: int = 0          # 0: protect the ~25 requests/day free quota
+    alpha_vantage_max_retries: int = 1          # transient only; 429 and quota bodies never retried
     alpha_vantage_retry_backoff_seconds: float = 2.0
     retry_max_backoff_seconds: float = 8.0      # cap for one exponential backoff delay
     retry_after_max_seconds: float = 10.0       # longest Retry-After we are willing to wait

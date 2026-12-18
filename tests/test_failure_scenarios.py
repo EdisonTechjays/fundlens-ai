@@ -149,9 +149,9 @@ def test_b_slow_provider_is_retried_once_and_other_results_are_kept(settings):
     assert (error["type"], error["category"], error["retryable"]) == ("timeout", "timeout", True)
     assert "http" not in error["message"].lower()  # no URL in the message the model sees
     slow_attempts = result.trace.tool_calls[1].attempts
-    assert [a["outcome"] for a in slow_attempts] == ["timeout", "timeout"]  # MFAPI_MAX_RETRIES=1
-    assert [a["decision"] for a in slow_attempts] == ["retry", "give_up_retries_exhausted"]
-    assert result.trace.execution["retries"] == 1 and result.trace.execution["tool_calls"]["failed"] == 1
+    assert [a["outcome"] for a in slow_attempts] == ["timeout"] * 3  # MFAPI_MAX_RETRIES=2 (Week 3)
+    assert [a["decision"] for a in slow_attempts] == ["retry", "retry", "give_up_retries_exhausted"]
+    assert result.trace.execution["retries"] == 2 and result.trace.execution["tool_calls"]["failed"] == 1
 
 
 def test_b_slow_provider_cannot_overrun_the_run_deadline(settings):

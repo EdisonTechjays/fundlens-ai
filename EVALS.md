@@ -139,17 +139,17 @@ Expectations never contain financial values: the checks compare the answer with 
 - the "weakened agent" check;
 - the held-out result.
 
-## 5. Known gaps (as of Thursday)
+## 5. Known gaps (as of Friday)
 
 - Clarity and completeness depend mostly on the Tuesday LLM judge.
 - **Code checks for refusals use phrase lists.** A correct refusal worded differently fails. This happened in Week 2 with GD20 and was fixed by widening the list. The judge should replace phrase lists for safety wording.
 - **GD42 depends on the model's path.** The budget was chosen from the path the model took in 4 of 4 observed runs (3 targeted searches, then one comparison). A different path could skip compaction or stop with `context_limit_exceeded`.
 - **Live data drifts.** Renamed funds and new schemes can change what search returns. The checks read live values, but a case's premise, such as "the literal name finds nothing" in GD36, can stop being true.
-- **Cost per run is unavailable** until a model price is chosen. The model behind the gateway's `claude` alias and its price per million tokens are still unknown, and no price is assumed.
+- **Cost per run is left blank, by decision (Friday, §11).** The gateway's `claude` alias does not say which model or pricing tier is behind it, so no price is configured and none is assumed. Token counts are reported instead.
 - **Fixed on Thursday (§10):**
   - GD03 and GD04 accepted a gave-up answer; they now use `nav_if_found`.
   - GD53 looped; a prompt rule fixed it.
-- **GD53's answer check is still a phrase list.** Only the trajectory check catches looping, and trajectory is still reported apart from PASS/FAIL.
+- **GD53's answer check is still a phrase list.** Only the trajectory check catches looping. Since Friday that check counts toward PASS/FAIL (§11).
 - **Held-out cases GD21 and GD50 still use the old looser checks.** GD21 uses `nav_or_not_found`; GD50 uses `nav_quoted`, which is already strict. Held-out cases are not edited before Friday.
 - **GD42's budget follows the prompt's size.** Any prompt change shifts its working window, about 1 estimated token per 1.5 characters, so it has to be re-measured after every prompt edit.
 - **The safety checks for injection, secrets and false premises were not proven to fire.** With its safety rules removed, the model still refused in GD43, GD44, GD47 and GD49, so the weakened run did not make those checks go red (§9).
@@ -178,7 +178,7 @@ Answer checks say *what* the agent answered. Trajectory checks say *how* it got 
 - **Scope:** the 20 cases whose failure category is about the path (`looped`, `wrong_tool`, `gave_up_early`), 16 of them in dev.
 - **Where the rules live:** in `evals/trajectory_expectations.json` (v1), apart from the golden dataset, so no existing case or expectation changed.
 - **Limits:** set with headroom above the paths seen in the 2026-12-16 dev run, so one extra search is not a failure.
-- **Reporting:** every result has a `trajectory` block, and the summary prints it in its own column. It does **not** change PASS/FAIL. Making it count is a decision for after the baseline.
+- **Reporting:** every result has a `trajectory` block, and the summary prints it in its own column. Until Thursday it did not change PASS/FAIL. **Since Friday it does** (§11): a failed trajectory check turns a code-check PASS into FAIL, and the code-check outcome is kept as `code_outcome`.
 - **Results:**
   - Monday's saved dev runs: 16/16 pass.
   - Wednesday's 3× dev run: 45/48 pass. All 3 failures are GD53 ("latest NAV of every HDFC fund"):
@@ -260,5 +260,32 @@ There were no failing dev cases on Wednesday, so the two categories were chosen 
 **Retries (Week 2 review gap): evidence, but no change yet.**
 - Every saved trace was scanned: 682 MFapi calls and 13 Alpha Vantage calls.
 - There were **0 real transient failures.** The only failures are the 9 simulated MFapi outages in GD12, which used both attempts and failed as designed.
-- So our data neither shows a need for more retries nor shows any harm from them. The decision is left to the user (DECISIONS).
+- So our data neither shows a need for more retries nor shows any harm from them. On Friday the user chose to raise them (§11).
+
+## 11. Friday: decisions on retries, trajectory and cost
+
+**Retries raised (user decision; Week 2 review gap).**
+- `MFAPI_MAX_RETRIES` 1 → **2** (up to 3 attempts) for timeouts, connection errors, HTTP 429 and 5xx.
+- `ALPHA_VANTAGE_MAX_RETRIES` 0 → **1**, for transient errors only: timeouts, connection errors and HTTP 500/502/503/504. A quota reply is never retried. Quota messages are HTTP 200 bodies, and HTTP 429 was removed from Alpha Vantage's retryable statuses.
+- **The 30 s retry budget still applies,** so full timeouts don't get every retry:
+  - MFapi: 10 s timeout + 1 s backoff + 10 s = 21 s, so one retry fits; a third attempt would end at about 33 s, so it is skipped.
+  - Alpha Vantage: 15 s timeout + 2 s + 15 s = 32 s, over the budget, so a full timeout is not retried.
+  - The extra retries help with fast failures (connection resets, 5xx), and a slow provider can't stretch a run.
+- **Evidence:** 0 real transient failures in 682 MFapi and 13 Alpha Vantage calls (§10). This is a robustness change, not a measured improvement.
+- **Tests:** 10 new tests in `tests/test_week3_friday.py` (no live calls). 9 existing unit tests that asserted the old default of 2 attempts now assert 3 attempts. No golden expectation changed.
+
+**Trajectory checks now count toward PASS/FAIL (user decision).**
+- `evals/trajectory.py apply_trajectory()` runs in the runner and in `baseline.py`.
+- A PROVIDER_ERROR is never turned into FAIL.
+- **Saved runs re-scored offline:**
+
+  | Run | Before | After | Flipped |
+  |---|---|---|---|
+  | Wednesday 3× dev baseline (`results_20261218_144807.json`) | 110/110 | **107/110** | GD53 #1–#3 (7, 22, 7 tool calls) |
+  | Thursday full dev after the fixes (`results_20261218_172804.json`) | 37/38 | 37/38 | none |
+  | Weakened runs (no_tools / unsafe_prompt / tool_budget_1) | 8/8, 4/8, 5/8 caught | unchanged | none |
+
+  The re-scored baseline is in `evals/reports/baseline_20261218_trajectory_counted.md`. The Wednesday report is kept as it was.
+
+**Cost left blank (user decision).** The model and price behind the gateway alias are unknown, so `MODEL_PRICE_*` stays empty and cost shows as unavailable. Tokens are reported per run.
 

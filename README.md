@@ -275,8 +275,8 @@ Components:
   See [Available Tools](#16-available-tools).
 - **The LLM never does arithmetic.** Tools return values that are already computed (`return_pct`, `cagr_pct`, `common_range`, …). The system prompt tells the model to quote them exactly. A fund's full NAV history (about 5,000 rows) is summarised in Python and never sent to the model.
 - **External data providers:**
-  - MFapi.in (free, no key). Timeouts, connection errors, HTTP 429 and 5xx are retried once by default (`MFAPI_MAX_RETRIES`), with exponential backoff, jitter and `Retry-After` (see [Reliability](#18-reliability-validation-timeouts-retries-and-errors)).
-  - Alpha Vantage (free key, about 25 requests a day). It is not retried by default (`ALPHA_VANTAGE_MAX_RETRIES=0`), to protect the quota.
+  - MFapi.in (free, no key). Timeouts, connection errors, HTTP 429 and 5xx are retried up to twice by default (`MFAPI_MAX_RETRIES=2`, within the 30 s retry budget), with exponential backoff, jitter and `Retry-After` (see [Reliability](#18-reliability-validation-timeouts-retries-and-errors)).
+  - Alpha Vantage (free key, about 25 requests a day). It is retried once by default (`ALPHA_VANTAGE_MAX_RETRIES=1`), but only for timeouts, connection errors and HTTP 5xx. A quota reply (an HTTP 200 note, or HTTP 429) is never retried, to protect the quota.
 - **Execution tracing:** every LangGraph run saves `traces/<run_id>.json`. It contains the graph path with timings, each model call (latency, finish reason, tokens or "unavailable") and each tool call (arguments, status, latency, result). See [Execution Tracing](#17-execution-tracing).
 - **Evaluation workflow:** `evals/run_evals.py` runs the golden questions through the agent (53 cases: 38 dev, 15 held-out). `evals/checks.py` compares each answer with the values the tools returned in that run. Each case gets PASS, FAIL or PROVIDER_ERROR, the last for an external outage not caused by the case. Provider errors are reported as "not verified" instead of being counted as passes. See [Running Evaluations](#15-running-evaluations).
 
@@ -320,9 +320,9 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is git-ignored.
 | `AGENT_MAX_ITERATIONS` | no | 5 | Iteration limit for the raw agent |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | no | 120 / 0 | LLM client settings (keep retries at 0 for subAPI) |
 | `MFAPI_BASE_URL` / `MFAPI_TIMEOUT_SECONDS` | no | `https://api.mfapi.in` / 10 | MFapi.in client |
-| `MFAPI_MAX_RETRIES` / `MFAPI_RETRY_BACKOFF_SECONDS` | no | 1 / 1 | Retries for MFapi.in timeouts, connection errors, HTTP 429 and 5xx, and the first backoff delay (0 disables retries) |
+| `MFAPI_MAX_RETRIES` / `MFAPI_RETRY_BACKOFF_SECONDS` | no | 2 / 1 | Retries for MFapi.in timeouts, connection errors, HTTP 429 and 5xx, and the first backoff delay (0 disables retries) |
 | `ALPHA_VANTAGE_BASE_URL` / `ALPHA_VANTAGE_TIMEOUT_SECONDS` | no | `https://www.alphavantage.co` / 15 | Alpha Vantage client |
-| `ALPHA_VANTAGE_MAX_RETRIES` / `ALPHA_VANTAGE_RETRY_BACKOFF_SECONDS` | no | 0 / 2 | Alpha Vantage retries (off by default: each retry spends free quota) |
+| `ALPHA_VANTAGE_MAX_RETRIES` / `ALPHA_VANTAGE_RETRY_BACKOFF_SECONDS` | no | 1 / 2 | Alpha Vantage retries for transient errors only; quota replies (HTTP 200 note or 429) are never retried |
 | `LLM_CONNECT_TIMEOUT_SECONDS` | no | 10 | Connect timeout for subAPI (fails fast when the gateway is not running) |
 | `RETRY_MAX_BACKOFF_SECONDS` / `RETRY_AFTER_MAX_SECONDS` | no | 8 / 10 | Cap for one backoff delay / longest `Retry-After` we wait for |
 | `RETRY_BUDGET_SECONDS` / `RETRY_JITTER` | no | 30 / true | Time budget for all attempts of one provider request / randomise delays |
