@@ -55,6 +55,9 @@ class RetryPolicy:
     jitter: bool = True
     retry_after_cap: float = 10.0
     budget_seconds: float = 30.0
+    # Week 3: which HTTP statuses count as transient for this provider. Alpha Vantage drops 429,
+    # because a rate-limit reply means the free quota is spent and a retry would only spend more.
+    retryable_status: frozenset = RETRYABLE_STATUS
 
     def backoff(self, retry_number: int, rand=random.random) -> float:
         """Delay before retry `retry_number` (1-based): exponential, capped, optionally jittered."""
@@ -158,7 +161,7 @@ def get_with_retries(url: str, *, params: dict | None, timeout: float, policy: R
             "status_code": status,
             "latency_ms": round((clock() - attempt_start) * 1000, 1),
         }
-        transient = error_type in ("timeout", "connection_error") or status in RETRYABLE_STATUS
+        transient = error_type in ("timeout", "connection_error") or status in policy.retryable_status
         if not transient:
             record["decision"] = "done"
         elif number == max_attempts:
@@ -197,9 +200,11 @@ def get_with_retries(url: str, *, params: dict | None, timeout: float, policy: R
     return HttpOutcome(response=response if error_type is None else None, error_type=error_type, attempts=attempts)
 
 
-def provider_policy(settings, max_retries: int, base_delay: float) -> RetryPolicy:
+def provider_policy(settings, max_retries: int, base_delay: float,
+                    retryable_status: frozenset = RETRYABLE_STATUS) -> RetryPolicy:
     """Build a provider's policy from the shared settings (config.py)."""
     return RetryPolicy(
+        retryable_status=retryable_status,
         max_retries=max_retries,
         base_delay=base_delay,
         max_delay=settings.retry_max_backoff_seconds,

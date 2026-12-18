@@ -264,7 +264,7 @@ def test_failed_results_are_not_cached(run):
     result = run(llm, http=http)
     assert errors(result) == ["timeout", "timeout"]
     assert [t.cache for t in result.trace.tool_calls] == ["miss", "miss"]
-    assert len(http.calls) == 4  # both calls really ran (2 attempts each); nothing served from cache
+    assert len(http.calls) == 6  # both calls really ran (3 attempts each, MFAPI_MAX_RETRIES=2); nothing served from cache
 
 
 def test_separate_runs_do_not_share_cached_results(settings):

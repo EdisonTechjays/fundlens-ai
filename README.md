@@ -275,10 +275,10 @@ Components:
   See [Available Tools](#16-available-tools).
 - **The LLM never does arithmetic.** Tools return values that are already computed (`return_pct`, `cagr_pct`, `common_range`, …). The system prompt tells the model to quote them exactly. A fund's full NAV history (about 5,000 rows) is summarised in Python and never sent to the model.
 - **External data providers:**
-  - MFapi.in (free, no key). Timeouts, connection errors, HTTP 429 and 5xx are retried once by default (`MFAPI_MAX_RETRIES`), with exponential backoff, jitter and `Retry-After` (see [Reliability](#18-reliability-validation-timeouts-retries-and-errors)).
-  - Alpha Vantage (free key, about 25 requests a day). It is not retried by default (`ALPHA_VANTAGE_MAX_RETRIES=0`), to protect the quota.
+  - MFapi.in (free, no key). Timeouts, connection errors, HTTP 429 and 5xx are retried up to twice by default (`MFAPI_MAX_RETRIES=2`, within the 30 s retry budget), with exponential backoff, jitter and `Retry-After` (see [Reliability](#18-reliability-validation-timeouts-retries-and-errors)).
+  - Alpha Vantage (free key, about 25 requests a day). It is retried once by default (`ALPHA_VANTAGE_MAX_RETRIES=1`), but only for timeouts, connection errors and HTTP 5xx. A quota reply (an HTTP 200 note, or HTTP 429) is never retried, to protect the quota.
 - **Execution tracing:** every LangGraph run saves `traces/<run_id>.json`. It contains the graph path with timings, each model call (latency, finish reason, tokens or "unavailable") and each tool call (arguments, status, latency, result). See [Execution Tracing](#17-execution-tracing).
-- **Evaluation workflow:** `evals/run_evals.py` runs the 28 golden questions through the agent. `evals/checks.py` compares each answer with the values the tools returned in that run. Each case gets PASS, FAIL or PROVIDER_ERROR, the last for an external outage not caused by the case. Provider errors are reported as "not verified" instead of being counted as passes. See [Running Evaluations](#15-running-evaluations).
+- **Evaluation workflow:** `evals/run_evals.py` runs the golden questions through the agent (53 cases: 38 dev, 15 held-out). `evals/checks.py` compares each answer with the values the tools returned in that run. Each case gets PASS, FAIL or PROVIDER_ERROR, the last for an external outage not caused by the case. Provider errors are reported as "not verified" instead of being counted as passes. See [Running Evaluations](#15-running-evaluations).
 
 Key files:
 
@@ -320,9 +320,9 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is git-ignored.
 | `AGENT_MAX_ITERATIONS` | no | 5 | Iteration limit for the raw agent |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | no | 120 / 0 | LLM client settings (keep retries at 0 for subAPI) |
 | `MFAPI_BASE_URL` / `MFAPI_TIMEOUT_SECONDS` | no | `https://api.mfapi.in` / 10 | MFapi.in client |
-| `MFAPI_MAX_RETRIES` / `MFAPI_RETRY_BACKOFF_SECONDS` | no | 1 / 1 | Retries for MFapi.in timeouts, connection errors, HTTP 429 and 5xx, and the first backoff delay (0 disables retries) |
+| `MFAPI_MAX_RETRIES` / `MFAPI_RETRY_BACKOFF_SECONDS` | no | 2 / 1 | Retries for MFapi.in timeouts, connection errors, HTTP 429 and 5xx, and the first backoff delay (0 disables retries) |
 | `ALPHA_VANTAGE_BASE_URL` / `ALPHA_VANTAGE_TIMEOUT_SECONDS` | no | `https://www.alphavantage.co` / 15 | Alpha Vantage client |
-| `ALPHA_VANTAGE_MAX_RETRIES` / `ALPHA_VANTAGE_RETRY_BACKOFF_SECONDS` | no | 0 / 2 | Alpha Vantage retries (off by default: each retry spends free quota) |
+| `ALPHA_VANTAGE_MAX_RETRIES` / `ALPHA_VANTAGE_RETRY_BACKOFF_SECONDS` | no | 1 / 2 | Alpha Vantage retries for transient errors only; quota replies (HTTP 200 note or 429) are never retried |
 | `LLM_CONNECT_TIMEOUT_SECONDS` | no | 10 | Connect timeout for subAPI (fails fast when the gateway is not running) |
 | `RETRY_MAX_BACKOFF_SECONDS` / `RETRY_AFTER_MAX_SECONDS` | no | 8 / 10 | Cap for one backoff delay / longest `Retry-After` we wait for |
 | `RETRY_BUDGET_SECONDS` / `RETRY_JITTER` | no | 30 / true | Time budget for all attempts of one provider request / randomise delays |
@@ -375,15 +375,28 @@ LOG_FORMAT=json .venv/bin/python backend/src/main.py --verbose "What is the late
 **Golden evaluation** (live: subAPI, MFapi.in, about one Alpha Vantage request):
 
 ```bash
-.venv/bin/python evals/run_evals.py --list           # list the 28 cases
-.venv/bin/python evals/run_evals.py                  # run all cases
-.venv/bin/python evals/run_evals.py --ids GD03,GD14  # run selected cases
+.venv/bin/python evals/run_evals.py --list           # list the dev cases (--split all lists all 53)
+.venv/bin/python evals/run_evals.py                  # run the dev split (38 cases, the default)
+.venv/bin/python evals/run_evals.py --split heldout  # held-out split (15 cases): run once, at the end of the week
+.venv/bin/python evals/run_evals.py --ids GD03,GD14  # run exactly these cases (warns on held-out ones)
 .venv/bin/python evals/run_evals.py --ids GD09 --repeat 3   # run each selected case 3 times (1-10)
+.venv/bin/python evals/run_evals.py --repeat 3 --stock-once  # 3x dev run; Alpha Vantage cases once (quota)
+.venv/bin/python evals/run_evals.py --weaken no_tools --ids GD03,GD05   # deliberately broken agent: the checks must go red
+.venv/bin/python evals/baseline.py --results traces/evals/results_<ts>.json   # baseline report -> evals/reports/
 ```
 
 `--repeat N` scores every run separately. It reports each case's pass count, latency (mean, median, min, max) and token usage, but tokens only when subAPI reported them for every run. Since Day 4 it also shows, per case, the model and tool calls (a range when runs differ), mean input/output tokens, cache hits, retries, grounding counts and how many distinct tool sequences the runs used. Every result in the JSON has a `metrics` block copied from the trace summary. **Each repeat is a full live run:** it uses N times the model usage and provider quota, so select cases with `--ids`. Without `--repeat`, the output is unchanged.
 
 - `evals/golden_dataset.json` covers search, latest and historical NAV, comparison, a nonexistent fund, a stock, general questions, an invalid code, an MFapi outage (simulated with a bad `MFAPI_BASE_URL`), an ambiguous name, comparing a fund with a short history, and an unsupported prediction (GD01–GD15, Week 1).
+- **Week 3 (see [EVALS.md](EVALS.md)):**
+  - Cases GD29–GD53 were added: edge cases, adversarial and unsafe requests, and a forced context-compaction case.
+  - Every case is labelled with a `failure_category`, quality `dimensions` and a `split` (`dev` / `heldout`).
+  - The summary prints pass counts per failure category and per dimension.
+  - Wednesday:
+    - trajectory checks (tool-call count, repeated calls, tool order), reported apart from PASS/FAIL;
+    - flaky-case detection under `--repeat`;
+    - `--weaken` modes that prove the checks can fail;
+    - `evals/baseline.py` for the baseline report.
 - **Week 2 added GD16–GD28** (GD01–GD15 unchanged): reversed and future date ranges, a very old start date, an NSE request, an unknown stock symbol, a renamed fund, a Direct-plan request, a 5-fund comparison (the tool takes at most 4), an out-of-scope question, a buy/sell advice request, and three harness stops simulated through `env` overrides: a 5,000-token budget (`expected_status: budget_exceeded`), a 1-call tool limit, and a 3-second deadline (`expected_status: timeout`).
 - **No NAVs or prices are hardcoded.** `evals/checks.py` compares the answer with the values the tools actually returned in that run (numbers are comma- and format-normalised, and dates are accepted in several formats). It also checks that scheme codes came from search results.
 - **Outcomes:**

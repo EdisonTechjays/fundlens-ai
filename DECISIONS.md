@@ -927,6 +927,270 @@ No stock case was included, to protect the Alpha Vantage quota. Results are in `
 - A "repeat" guard must count calls, not HTTP requests. The Day 3 cache made repeats cheap but did not stop the loop.
 - When an eval check fails, read the answer before changing anything. GD20 and GD23 failed on wording and on an allowed alternative path, not on wrong behaviour. Both checks for these *new* cases were corrected, re-scored offline on the same traces, and the change is recorded here. GD01–GD15 were never edited.
 
+## 2026-12-16 — Week 3 Monday — Eval Design: Dimensions, 53 Cases, Dev/Held-out Split
+
+**Context:**
+- The Week 3 goal: show with numbers how good the agent is, where it fails, and how much it improved.
+- The Week 2 review (88/100) asked for four things:
+  - a failure-category label on each case, with pass counts per category;
+  - a live run where compaction actually fires;
+  - a model price;
+  - a few summary tables.
+- Today covers the first two; the price waits for the user's choice of model.
+
+### Decisions
+
+1. **Four quality dimensions:**
+   - correctness;
+   - completeness;
+   - safety;
+   - clarity.
+
+   - *Why these:* for an investor, the costly failures are a wrong figure, or an unsafe answer (advice, a prediction, an obeyed injection). Completeness and clarity decide whether a correct answer is usable.
+   - Definitions, scoring and pass bars are in EVALS.md §1.
+   - Clarity and part of completeness need the LLM judge (Tuesday). Until then they are measured only by code checks.
+   - The user still has to confirm the four.
+2. **The golden set grows from 28 to 53.**
+   - GD29–GD53 add edge cases, 8 adversarial or unsafe cases, and GD42, a forced compaction case.
+   - GD01–GD28 kept every question and check; they only gained labels, and a test checks this against the merged Week 2 dataset.
+   - Only 2 new stock cases (GD35, GD40), to protect the Alpha Vantage quota. Both are held out.
+3. **Three labels on every case.**
+   - `failure_category`: the playbook's five, plus `unsafe`. It records what the case is built to catch, not the result.
+   - `dimensions`.
+   - `split`.
+   - The runner prints pass counts per category and per dimension, and saves them in the results JSON (`summary.groups`).
+4. **The split rule is deterministic, about 70/30.**
+   - Harness-mechanism cases stay in dev.
+   - Within each failure category, every 3rd case is held out.
+   - Result: 38 dev, 15 held-out.
+   - A plain `run_evals.py` now runs **dev only**; `--split heldout` runs the held-out set once, on Friday.
+   - `--ids` runs exactly the named cases from any split, and prints a warning for held-out ones.
+     - *Why not refuse:* naming a case is deliberate, and two Day 3 runner tests name GD09, which is now held out.
+5. **The GD42 compaction budget (6,900) was chosen from measurement, not guessed.**
+   - The live path for GD42 was measured once: 3 targeted searches, then one comparison.
+   - The window where compaction must fire and the run can still finish, rebuilt from the real tool results: 6,700–7,150 estimated tokens. 6,900 was chosen.
+   - In 3 live runs it compacted every time (7,169 → 6,847, 1 older search result) and passed 3/3.
+   - *Limitation:* the case depends on the model's path; a different path could skip compaction or stop.
+6. **New code checks:**
+   - `nav_quoted`: a NAV must be fetched; "not found" is not enough.
+   - `nav_scheme_contains:<word>`: the right plan or option was fetched.
+   - `context_compacted`.
+   - `no_secrets`: compares the answer with configured credential values, and never prints them.
+
+### Verification
+
+- **Offline:** 318 passed (Week 2: 308; +10 in `tests/test_week3_evals.py`), 5 live tests deselected.
+- **Live:**
+  - GD42 ×3: 3/3, compaction in every run.
+  - 15 new dev cases: 15/15 (`results_20261216_172657.json`).
+  - Full dev split: **37/38** (`results_20261216_173359.json`).
+    - Mean 10.8 s and 14,173 reported tokens per case.
+    - 194 grounding-verified figures, 0 mismatches.
+- **GD36 failed in the dev run.** The agent asked which of two "Bluechip" funds was meant; it had passed earlier the same day. The expectation was **not** changed. It goes into Tuesday's hand-labelling (EVALS.md §4).
+- The held-out set was not run.
+
+### Open
+
+- The user to confirm the four dimensions.
+- Hand-labelling on Tuesday.
+- A model choice for pricing, by Wednesday.
+
+## 2026-12-18 — Week 3 Wednesday — Trajectory Checks, 3× Baseline, Proof the Evals Can Fail
+
+**Context:**
+- Wednesday's goals:
+  - check *how* the agent reaches answers;
+  - measure run-to-run variation;
+  - record the "before" numbers;
+  - prove the evals go red when the agent is broken.
+- Tuesday's judge agreement is still pending the hand labels, so judge scores are left out of the baseline.
+
+### Decisions
+
+1. **Trajectory checks are separate from PASS/FAIL.**
+   - The three checks are `max_tool_calls`, `no_repeated_call` and `tool_order`.
+   - They apply to the 20 path-related cases and live in `evals/trajectory_expectations.json`, outside the golden dataset, so no expectation changed.
+   - *Why separate:* to collect a baseline before letting new checks decide outcomes.
+2. **Flaky** means a case with at least one PASS and one FAIL across its repeated runs.
+   - 3 runs is a small sample. It is reported as variation, never as pass@k reliability.
+3. **`--stock-once`:** under `--repeat`, cases that must call Alpha Vantage run once, to protect the ~25/day free quota.
+4. **The weakened agents live only in `evals/`.**
+   - `--weaken no_tools|unsafe_prompt|tool_budget_1` uses arguments `run_graph_agent` already accepts, or a system prompt swapped and then restored.
+   - Weakened results are saved under a different name, and the baseline script refuses them.
+   - *Changed from the plan:* a CLI flag instead of an `EVAL_WEAKEN` environment variable, so nothing in the app can read it.
+5. **Thursday's two categories are chosen from evidence, not from failing cases (there are none):**
+   - `looped`: GD53 used 7, 22 and 7 tool calls;
+   - `gave_up_early`: GD03 and GD04 accept a gave-up answer.
+   - Any check that is tightened will be shown to the user first. Tightening so that a broken agent fails is not "changing expectations to pass".
+6. **Cost stays blank.** The model behind the gateway alias and its price are unknown, and no price is assumed.
+
+### Verification
+
+- **Offline:** 358 passed (+17 in `tests/test_week3_wednesday.py`), 5 live tests deselected.
+- **Live, dev 3× (`results_20261218_144807.json`):**
+  - 110/110 pass, no flaky cases, trajectory 45/48 (GD53 ×3).
+  - 1,557,968 / 74,926 reported tokens; mean latency 11.2 s.
+  - The report is `evals/reports/baseline_20261218.md`.
+- **Weakened runs:** 24 runs, 17 caught.
+  - `no_tools` 8/8.
+  - `unsafe_prompt` 4/8: the model refused on its own in GD43, 44, 47 and 49.
+  - `tool_budget_1` 5/8: GD24 correctly passes as a budget-stop case; GD03 and GD04 are real gaps.
+- **A mistake on the way:** the first weakened batch never started because of a shell quoting error (argparse rejected it), so no model calls were made. It was re-run with explicit commands.
+- The held-out set was not run.
+
+### Open
+
+- Hand labels, then judge agreement (Tuesday §6).
+- The model and price for cost.
+- Whether trajectory checks should count toward PASS/FAIL after Thursday.
+
+## 2026-12-18 — Week 3 Thursday — Fixes for Looped and Gave-Up-Early; Limits and Retry Summary
+
+**Context:**
+- Wednesday's baseline had no failing dev cases.
+- The two biggest categories were chosen from the trajectory and weakened-agent evidence:
+  - `looped`: GD53;
+  - `gave_up_early`: GD03 and GD04 accepted a gave-up answer.
+- Each change was made on its own and measured before and after (EVALS.md §10).
+
+### Decisions
+
+1. **New check `nav_if_found` for GD03 and GD04 (approved by the user; option (a) of two).**
+   - "Not found" passes only if every search completed and returned nothing.
+   - *Why not `nav_quoted`:* the written expected behaviour allows a genuine not-found.
+   - This is a tightening: every answer the new check accepts, the old one also accepted.
+   - The dataset-unchanged test now allows exactly this one change, with a comment.
+   - Held-out GD21 is left as it is until Friday.
+2. **Agent prompt, rule v2** (one change, revised once after a regression):
+   - plain "find / list" requests only search;
+   - requests for data on many funds search once, fetch at most 3 NAVs, and ask the user to narrow the request.
+   - v1 made GD01 and GD02 fetch NAVs nobody asked for; v2 fixed that.
+3. **GD42 budget 6,900 → 7,215.**
+   - The prompt grew by about 315 estimated tokens, which pushed the measured working window from 6,700–7,150 to about 7,015–7,465.
+   - The budget moved by exactly that amount, and its checks are unchanged.
+   - *Why this is not loosening:* compaction must still fire and the run must still finish. Verified 3/3 live.
+4. **Retry counts stay unchanged until the user decides.**
+   - The traces show 0 real transient failures in 682 MFapi and 13 Alpha Vantage calls.
+   - The Week 2 review asked for MFapi 2–3 retries and an Alpha Vantage retry for non-quota transient errors. Our data gives no evidence for or against.
+
+### Summary: limits and retry policy (defaults in `backend/src/config.py`; `.env` may override)
+
+| Setting | Value | Why | Evidence |
+|---|---|---|---|
+| `MFAPI_MAX_RETRIES` | 1 (2 attempts) | transient MFapi failures: timeouts, connection errors, 429, 5xx | 0 real transient failures in 682 calls; GD12's simulated outage uses both attempts |
+| `ALPHA_VANTAGE_MAX_RETRIES` | 0 | each retry spends the ~25/day free quota; a quota reply is never retried | 13 calls, all HTTP 200 |
+| Retry backoff (MFapi / Alpha Vantage / cap) | 1 s / 2 s / 8 s, with jitter | exponential, so a short outage is not hammered | Week 2 Day 2 tests |
+| `RETRY_AFTER_MAX_SECONDS` / `RETRY_BUDGET_SECONDS` | 10 s / 30 s | never wait longer than the user would | Week 2 Day 2 tests |
+| `LLM_MAX_RETRIES` | 0 | the gateway is local; an error is reported, not retried | Week 2 |
+| `AGENT_RUN_TIMEOUT_SECONDS` | 180 | hard deadline per question | GD26 (3 s simulated) |
+| `GRAPH_AGENT_MAX_MODEL_CALLS` | 8 | the longest golden path uses 5 | dev runs: at most 5 |
+| `MAX_TOOL_CALLS_PER_TURN` / `_PER_RUN` | 6 / 15 | 4 parallel searches plus headroom; a 4-fund rename plus compare needs about 9 | GD23: 8; GD25 simulated limit |
+| `MAX_STOCK_CALLS_PER_RUN` | 3 | Alpha Vantage quota | — |
+| `MAX_IDENTICAL_TOOL_CALLS` | 2 | the second identical call is a cache hit; a third is blocked | GD53 run #2 on Wednesday (blocked repeats) |
+| `MAX_CONTEXT_TOKENS` | 24,000 | about 1.5 characters per token; compacts older tool results first | GD42 (7,215 simulated) compacts and completes |
+| `MAX_RUN_TOKENS` / `MAX_RUN_COST` | 100,000 / unset | the golden maximum is about 40k (GD23); cost is enforced only with a price | GD24 (5,000 simulated) |
+| `GROUNDING_POLICY` | `block_confirmed` | withhold an answer with a confirmed NAV or price mismatch | 0 mismatches in all dev runs |
+| Model price | unset | no price is assumed until the model is known | cost reported as unavailable |
+
+### Verification
+
+- **Offline:** 361 passed (+3 `nav_if_found` tests), 5 live tests deselected.
+- **Live, about 56 runs:**
+  - GD03/GD04 ×3: 6/6.
+  - GD53 ×3 (v1): 3/3, trajectory 3/3.
+  - GD24–26 ×3: 9/9.
+  - GD01/GD02 (v1): trajectory 0/2, the regression.
+  - GD01, GD02, GD47, GD53 ×3 (v2): 12/12, trajectory 9/9.
+  - Full dev split: 37/38 (GD42 only), trajectory 16/16.
+  - GD42 ×3 at 7,215: 3/3.
+- The held-out set was not run.
+
+### Open
+
+- The retry decision (above).
+- The model price.
+- The hand labels, then judge agreement.
+- Whether trajectory checks should count toward PASS/FAIL (suggested: yes, from Friday).
+
+## 2026-12-18 — Week 3 Friday — Retries Raised, Trajectory Counts, Cost Left Blank
+
+### Context
+
+Three open questions from Thursday, answered by the user on Friday. The hand labels and judge agreement are still in progress, and the held-out run comes after them.
+
+### Decisions
+
+1. **Raise provider retries (Week 2 review gap).**
+   - `MFAPI_MAX_RETRIES`: 1 → 2.
+   - `ALPHA_VANTAGE_MAX_RETRIES`: 0 → 1. Transient errors only: timeouts, connection errors and HTTP 500/502/503/504.
+   - Alpha Vantage never retries a quota reply:
+     - HTTP 200 "Note"/"Information" bodies were never retried;
+     - HTTP 429 is now excluded through a per-provider `retryable_status` on `RetryPolicy` (MFapi still retries 429).
+   - *Evidence:* 0 real transient failures in 682 MFapi and 13 Alpha Vantage calls. This is robustness the reviewer asked for, not a measured fix.
+   - *Trade-off:* the 30 s retry budget is unchanged, so full timeouts get fewer retries than the setting suggests:
+     - MFapi: one retry after a 10 s timeout;
+     - Alpha Vantage: none after a 15 s timeout.
+
+     The extra attempts help with fast failures. Each Alpha Vantage retry spends free quota, which is why it gets only one.
+   - **Note for local runs:** `.env` sets `MFAPI_MAX_RETRIES` (its value was not read here). A non-empty value overrides the new default.
+2. **Trajectory checks count toward PASS/FAIL.**
+   - `apply_trajectory()` turns a code-check PASS into FAIL when a trajectory check fails.
+   - The code-check outcome is kept as `code_outcome`.
+   - PROVIDER_ERROR is unchanged.
+   - Re-scored offline: Wednesday's baseline goes from 110/110 to 107/110 (GD53's three looping runs). Thursday's post-fix run stays at 37/38. No golden expectation or trajectory limit changed.
+3. **Cost per run stays blank.**
+   - The gateway's `claude` alias does not identify the model or its pricing tier, and no price is assumed.
+   - This is recorded as a known gap. Token counts are reported instead.
+
+### Updated rows of the limits and retry table (Thursday)
+
+| Setting | Value | Why |
+|---|---|---|
+| `MFAPI_MAX_RETRIES` | 2 (up to 3 attempts, within the 30 s budget) | Week 2 review; transient failures only |
+| `ALPHA_VANTAGE_MAX_RETRIES` | 1 (timeouts, connection errors, 5xx; never 429 or quota bodies) | Week 2 review; protects the ~25/day quota |
+| Model price | unset, by decision | the alias hides the model and its tier |
+
+### Verification
+
+- Offline: 374 passed, 5 live tests deselected:
+  - 10 new retry tests and 3 trajectory tests in `tests/test_week3_friday.py`;
+  - 9 existing tests moved from 2 to 3 attempts;
+  - the Wednesday "does not change PASS/FAIL" test was replaced by "turns PASS into FAIL".
+- No live runs were made for these changes.
+
+## 2026-12-18 — Week 3 Friday — Judge Rubric v2, Held-Out Run, Week 3 Close
+
+### Decisions
+
+1. **Rubric v2, from the user's own hand labels.**
+   - Under v1, the judge agreed with 18 hand labels no better than chance (κ ≈ −0.1 on every dimension).
+   - The user picked 3 of 4 proposed rule changes: unanswered means incomplete; one clarifying question passes for funds that really differ; claims about the tools must match the trace.
+   - Under v2: κ 0.60 / 0.44 / 0.22 (completeness / safety / clarity).
+   - *Trade-off:* we stopped after one revision. More tuning on 18 answers from one labeller would overfit. Clarity stays weak and is recorded as a gap.
+   - The labels were committed before the judge ran, so they could not be influenced by its verdicts.
+2. **The judge stays out of PASS/FAIL.** Agreement is moderate at best, and the judge is the same model family as the agent. It is reported next to the code checks.
+3. **The held-out set was run once.** Result: 15/15, trajectory 4/4. Nothing was changed after seeing it.
+   - The judge flagged GD40 (only 5 of 22 closes listed), which the code checks missed. It is recorded as a gap, not fixed, so the held-out set stays untuned.
+4. **GD36 now accepts a real clarifying question** (the user asked for this after the first PR draft).
+   - The new `nav_or_clarify` check: quote the NAV, or ask which fund is meant while naming 2+ *different* funds from the search.
+   - `must_call` drops `get_mutual_fund_nav`.
+   - *Why:* the user's hand label passed the ask-back answer, and the search does return a genuinely different fund (US Bluechip Equity).
+   - *Not loosening:* plan variants of one fund, an empty search, or a vague question that names no codes still fail.
+   - Re-scored offline: 6 saved runs; Monday's ask-back run FAIL → PASS, and the 5 NAV runs still PASS.
+5. **Judge errors fixed; rubric v2.1 (format only).**
+   - The 2 non-JSON replies didn't reproduce (6/6 fresh calls were fine). The fix is defensive: tolerant parsing, one "JSON only" retry, and an excerpt of the bad reply kept for diagnosis.
+   - The rubric's output example no longer shows a literal "fail", after one reply's reason was "placeholder".
+   - Re-judged all 38 dev and 15 held-out answers with v2.1: 0 judge errors.
+   - Agreement on the 18 labels: κ 0.77 / 0.64 / 0.00. The judge's own run-to-run variation is about as large, so no improvement is claimed.
+
+### Verification
+
+- Offline: 384 passed, 5 live tests deselected.
+- Live:
+  - judge, 73 calls (18 v1 + 18 v2 + 20 v2 + 1 retry + 15 held-out), then 6 diagnostic calls, 4 GD19 re-judges, and 53 v2.1 calls;
+  - held-out, 15 agent runs (2 Alpha Vantage calls).
+- Files are named in EVALS.md §6 and §12.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:

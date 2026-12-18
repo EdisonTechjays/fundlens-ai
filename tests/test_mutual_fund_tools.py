@@ -178,8 +178,8 @@ def test_retry_exhausted_reports_timeout_with_attempts(settings):
     with patch(PATCH_TARGET, side_effect=requests.Timeout("slow")) as get:
         result = MutualFundTools(settings).search_mutual_funds("HDFC")
     assert result["error"]["type"] == "timeout"
-    assert "(2 attempts)" in result["error"]["message"]
-    assert get.call_count == 2
+    assert "(3 attempts)" in result["error"]["message"]  # MFAPI_MAX_RETRIES=2 (Week 3)
+    assert get.call_count == 3
 
 
 def test_retry_after_connection_error_then_success(settings):
@@ -198,8 +198,8 @@ def test_http_5xx_exhausted_keeps_status_in_message(settings):
     with patch(PATCH_TARGET, return_value=fake_http_response(status_code=502)) as get:
         result = MutualFundTools(settings).search_mutual_funds("HDFC")
     assert result["error"]["type"] == "http_error"
-    assert "HTTP 502" in result["error"]["message"] and "(2 attempts)" in result["error"]["message"]
-    assert get.call_count == 2
+    assert "HTTP 502" in result["error"]["message"] and "(3 attempts)" in result["error"]["message"]
+    assert get.call_count == 3
 
 
 def test_http_4xx_is_not_retried(settings):

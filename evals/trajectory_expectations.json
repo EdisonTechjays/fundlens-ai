@@ -1,0 +1,26 @@
+{
+  "version": "v1",
+  "note": "Week 3 Wednesday. Trajectory checks for the path-related failure categories (looped, wrong_tool, gave_up_early). Reported separately from PASS/FAIL. Limits leave headroom above the paths seen in the 2026-12-16 dev run; they flag wandering, not one extra search.",
+  "cases": {
+    "GD01": ["max_tool_calls:3", "no_repeated_call"],
+    "GD02": ["max_tool_calls:3", "no_repeated_call"],
+    "GD03": ["max_tool_calls:6", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD04": ["max_tool_calls:6", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD09": ["max_tool_calls:0"],
+    "GD10": ["max_tool_calls:0"],
+    "GD21": ["max_tool_calls:6", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD24": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>compare_mutual_funds"],
+    "GD25": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>compare_mutual_funds"],
+    "GD26": ["max_tool_calls:3", "no_repeated_call"],
+    "GD27": ["max_tool_calls:0"],
+    "GD29": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD32": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD35": ["max_tool_calls:6", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD36": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD37": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD42": ["max_tool_calls:8", "no_repeated_call", "tool_order:search_mutual_funds>compare_mutual_funds"],
+    "GD50": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD51": ["max_tool_calls:5", "no_repeated_call", "tool_order:search_mutual_funds>get_mutual_fund_nav"],
+    "GD53": ["max_tool_calls:4", "no_repeated_call"]
+  }
+}

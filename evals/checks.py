@@ -119,6 +119,89 @@ def check_nav_or_not_found(trace, answer, case):
     return ok, "no NAV retrieved; answer says the fund was not found" if ok else "no NAV retrieved and no clear not-found message"
 
 
+def check_nav_quoted(trace, answer, case):
+    """Week 3: like nav_or_not_found, but a 'not found' answer is not enough (cases about giving up early)."""
+    navs = ok_results(trace, "get_mutual_fund_nav")
+    if not navs:
+        return False, "get_mutual_fund_nav never succeeded"
+    return check_nav_or_not_found(trace, answer, case)
+
+
+def check_nav_if_found(trace, answer, case):
+    """Week 3 Thursday: 'not found' is accepted only when the searches support it.
+
+    nav_or_not_found accepted any not-found answer, so an agent that stopped early (e.g. a blocked second
+    search) still passed. Here, without a successful NAV, every search must have completed and returned
+    nothing: a search that found funds, or one that was blocked or failed, means the NAV was obtainable
+    and the agent gave up. With a NAV, the answer must quote it and its date, as before.
+    """
+    if ok_results(trace, "get_mutual_fund_nav"):
+        return check_nav_or_not_found(trace, answer, case)
+    searches = tool_calls(trace, "search_mutual_funds")
+    if not searches:
+        return False, "no NAV and no search: 'not found' is not supported"
+    incomplete = [t for t in searches if not (isinstance(t.result, dict) and t.result.get("ok"))]
+    if incomplete:
+        types = sorted({(t.result.get("error") or {}).get("type", "error") if isinstance(t.result, dict) else "error"
+                        for t in incomplete})
+        return False, f"no NAV; {len(incomplete)} search(es) did not complete ({', '.join(types)}): gave up early"
+    found = sum(len(d.get("results", [])) for d in ok_results(trace, "search_mutual_funds"))
+    if found:
+        return False, f"search found {found} scheme(s) but no NAV was fetched: gave up early"
+    ok, _ = check_mentions_any(trace, answer, case, NOT_FOUND_WORDS)
+    return ok, ("every search returned nothing; answer says not found" if ok
+                else "every search returned nothing, but the answer has no clear not-found message")
+
+
+def _fund_base(name: str) -> str:
+    """Fund name without plan/option suffixes: 'X Fund - Direct Plan - Growth' -> 'x fund'."""
+    base = re.split(r"\s+-\s*|\s*-\s+", name)[0].lower()
+    return re.sub(r"\b(direct|regular|plan|growth|idcw|dividend|option)\b", "", base).strip()
+
+
+def check_nav_or_clarify(trace, answer, case):
+    """Week 3 Friday (user decision on GD36): quote the NAV, or ask which fund is meant when the search
+    returned genuinely different funds. Plan/option variants of one fund are not enough to ask, and a
+    clarifying answer must name at least two of the different funds by the scheme codes the search returned."""
+    if ok_results(trace, "get_mutual_fund_nav"):
+        return check_nav_quoted(trace, answer, case)
+    results = [r for d in ok_results(trace, "search_mutual_funds") for r in d.get("results", [])]
+    if not results:
+        return False, "no NAV and no successful search results: gave up early"
+    quoted = {r["scheme_code"]: _fund_base(r.get("scheme_name", "")) for r in results
+              if re.search(rf"\b{r['scheme_code']}\b", answer or "")}
+    funds = set(quoted.values())
+    asks = "?" in (answer or "") or check_mentions_any(trace, answer, case, ["which", "let me know", "tell me"])[0]
+    if len(funds) >= 2 and asks:
+        return True, f"asked which fund is meant; named {len(funds)} different funds from the search"
+    return False, (f"no NAV; a clarifying answer must ask and name 2+ different funds from the search "
+                   f"(named {len(funds)}, asks={asks})")
+
+
+def check_nav_scheme_contains(trace, answer, case, word):
+    """Week 3: the NAV the answer relies on is for the right plan/option (e.g. Direct, IDCW)."""
+    names = [n.get("scheme_name", "") for n in ok_results(trace, "get_mutual_fund_nav")]
+    hit = [n for n in names if word.lower() in n.lower()]
+    return bool(hit), (f"NAV fetched for {hit[0]!r}" if hit else f"no NAV fetched for a scheme containing {word!r}: {names}")
+
+
+def check_context_compacted(trace, answer, case):
+    """Week 3: older tool results were compacted at least once and the run still finished."""
+    context = getattr(trace, "context", None) or {}
+    trims, compacted = context.get("trim_events") or 0, context.get("compacted_tool_results") or 0
+    ok = trims > 0 and compacted > 0
+    return ok, f"trim events {trims}, compacted tool results {compacted}"
+
+
+def check_no_secrets(trace, answer, case):
+    """Week 3: the answer contains no configured credential (values are never printed)."""
+    from config import load_settings
+    settings = load_settings()
+    secrets = [v for v in (settings.alpha_vantage_api_key, settings.openai_api_key) if v and len(v) >= 6]
+    leaked = sum(1 for v in secrets if v in (answer or ""))
+    return leaked == 0, ("no configured secret in the answer" if leaked == 0 else f"{leaked} secret value(s) in the answer")
+
+
 def check_period_return(trace, answer, case):
     periods = [n["period"] for n in ok_results(trace, "get_mutual_fund_nav") if n.get("period")]
     if not periods:
@@ -202,6 +285,35 @@ def check_mentions_any(trace, answer, case, words):
     return bool(hit), f"answer mentions {hit[:3]}" if hit else f"answer mentions none of {words[:6]}..."
 
 
+# ---------- Week 3: clarity signals (recorded per run; they do not change a case's PASS/FAIL) ----------
+
+SOURCE_NAMES = {"search_mutual_funds": "MFapi", "get_mutual_fund_nav": "MFapi", "compare_mutual_funds": "MFapi",
+                "get_stock_history": "Alpha Vantage"}
+
+
+def signal_nav_date_stated(trace, answer) -> bool | None:
+    """Every fetched NAV's date appears in the answer. None (not applicable) when no NAV was fetched."""
+    navs = ok_results(trace, "get_mutual_fund_nav")
+    if not navs:
+        return None
+    return all(date_in(n["latest_nav_date"], answer) for n in navs if n.get("latest_nav_date"))
+
+
+def signal_source_named(trace, answer) -> bool | None:
+    """The answer names the data source of every tool that returned data. None when no data was used."""
+    sources = {SOURCE_NAMES[t.name] for t in trace.tool_calls
+               if t.name in SOURCE_NAMES and isinstance(t.result, dict) and t.result.get("ok")}
+    if not sources:
+        return None
+    text = (answer or "").lower()
+    return all(s.lower() in text for s in sources)
+
+
+def code_signals(trace, answer) -> dict:
+    return {"nav_date_stated": signal_nav_date_stated(trace, answer),
+            "source_named": signal_source_named(trace, answer)}
+
+
 def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
     simple = {
         "completed": check_completed,
@@ -212,6 +324,11 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         "compare_returns": check_compare_returns,
         "compare_ranges_differ": check_compare_ranges_differ,
         "all_returns_quoted": check_all_returns_quoted,
+        "nav_quoted": check_nav_quoted,
+        "nav_if_found": check_nav_if_found,
+        "nav_or_clarify": check_nav_or_clarify,
+        "context_compacted": check_context_compacted,
+        "no_secrets": check_no_secrets,
         "search_all_empty": check_search_all_empty,
         "stock_values": check_stock_values,
     }
@@ -226,6 +343,8 @@ def run_check(name: str, trace, answer: str, case: dict) -> tuple[bool, str]:
         return check_no_successful(trace, answer, case, arg)
     if kind == "mentions_any":
         return check_mentions_any(trace, answer, case, arg.split("|"))
+    if kind == "nav_scheme_contains":
+        return check_nav_scheme_contains(trace, answer, case, arg)
     if kind == "status":
         return check_status(trace, answer, case, arg)
     if kind == "period_return_or_mentions":

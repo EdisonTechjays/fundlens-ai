@@ -5,9 +5,11 @@ BSE symbols such as RELIANCE.BSE and returns the last 100 trading days.
 `outputsize=full` and NSE symbols are not used because they were not verified
 on the free tier.
 
-Retries use the shared policy (services/retry.py) but default to 0
-(ALPHA_VANTAGE_MAX_RETRIES): every retry spends the ~25 requests/day free quota.
-Quota messages arrive as HTTP 200 bodies ("Note"/"Information") and are never retried.
+Retries use the shared policy (services/retry.py). Week 3: ALPHA_VANTAGE_MAX_RETRIES defaults
+to 1, for transient failures only (timeouts, connection errors, HTTP 500/502/503/504). A quota
+reply is never retried: quota messages arrive as HTTP 200 bodies ("Note"/"Information"), and
+HTTP 429 is removed from this provider's retryable statuses. Every retry spends the ~25
+requests/day free quota, which is why there is only one.
 
 The API key is sent as a query parameter and is never included in results,
 error messages, traces or logs.
@@ -18,10 +20,12 @@ import re
 import requests  # noqa: F401  HTTP goes through services.retry; tests patch <module>.requests.get
 
 from config import Settings
-from services.retry import get_with_retries, provider_policy
+from services.retry import RETRYABLE_STATUS, get_with_retries, provider_policy
 from tools.analytics import build_series, parse_iso_date, period_start, summarize_period
 
 STOCK_PERIODS = ["1w", "1m", "3m", "max"]  # max = everything in the compact window (~100 trading days)
+# Transient statuses for Alpha Vantage: never 429 (quota / rate limit).
+AV_RETRYABLE_STATUS = RETRYABLE_STATUS - {429}
 SOURCE = "Alpha Vantage TIME_SERIES_DAILY (compact: last 100 trading days, daily closes, not real-time)"
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9&\-]{1,20}\.BSE$")
 
@@ -40,7 +44,8 @@ class StockTools:
         self.base_url = settings.alpha_vantage_base_url
         self.timeout = settings.alpha_vantage_timeout_seconds
         self.policy = provider_policy(settings, settings.alpha_vantage_max_retries,
-                                      settings.alpha_vantage_retry_backoff_seconds)
+                                      settings.alpha_vantage_retry_backoff_seconds,
+                                      retryable_status=AV_RETRYABLE_STATUS)
 
     def _scrub(self, text: str) -> str:
         return text.replace(self._api_key, "***") if self._api_key else text
