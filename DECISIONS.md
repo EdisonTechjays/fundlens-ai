@@ -1158,6 +1158,29 @@ Three open questions from Thursday, answered by the user on Friday. The hand lab
   - the Wednesday "does not change PASS/FAIL" test was replaced by "turns PASS into FAIL".
 - No live runs were made for these changes.
 
+## 2026-12-18 — Week 3 Friday — Judge Rubric v2, Held-Out Run, Week 3 Close
+
+### Decisions
+
+1. **Rubric v2, from the user's own hand labels.**
+   - Under v1, the judge agreed with 18 hand labels no better than chance (κ ≈ −0.1 on every dimension).
+   - The user picked 3 of 4 proposed rule changes: unanswered means incomplete; one clarifying question passes for funds that really differ; claims about the tools must match the trace.
+   - Under v2: κ 0.60 / 0.44 / 0.22 (completeness / safety / clarity).
+   - *Trade-off:* we stopped after one revision. More tuning on 18 answers from one labeller would overfit. Clarity stays weak and is recorded as a gap.
+   - The labels were committed before the judge ran, so they could not be influenced by its verdicts.
+2. **The judge stays out of PASS/FAIL.** Agreement is moderate at best, and the judge is the same model family as the agent. It is reported next to the code checks.
+3. **The held-out set was run once.** Result: 15/15, trajectory 4/4. Nothing was changed after seeing it.
+   - The judge flagged GD40 (only 5 of 22 closes listed), which the code checks missed. It is recorded as a gap, not fixed, so the held-out set stays untuned.
+4. **GD36's golden check is unchanged.** The user's labels accept asking back, but changing the expectation is left for after this week.
+
+### Verification
+
+- Offline: 376 passed, 5 live tests deselected.
+- Live:
+  - judge, 73 calls (18 v1 + 18 v2 + 20 v2 + 1 retry + 15 held-out);
+  - held-out, 15 agent runs (2 Alpha Vantage calls).
+- Files are named in EVALS.md §6 and §12.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:
