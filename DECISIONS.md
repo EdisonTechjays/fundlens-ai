@@ -995,6 +995,55 @@ No stock case was included, to protect the Alpha Vantage quota. Results are in `
 - Hand-labelling on Tuesday.
 - A model choice for pricing, by Wednesday.
 
+## 2026-12-18 — Week 3 Wednesday — Trajectory Checks, 3× Baseline, Proof the Evals Can Fail
+
+**Context:**
+- Wednesday's goals:
+  - check *how* the agent reaches answers;
+  - measure run-to-run variation;
+  - record the "before" numbers;
+  - prove the evals go red when the agent is broken.
+- Tuesday's judge agreement is still pending the hand labels, so judge scores are left out of the baseline.
+
+### Decisions
+
+1. **Trajectory checks are separate from PASS/FAIL.**
+   - The three checks are `max_tool_calls`, `no_repeated_call` and `tool_order`.
+   - They apply to the 20 path-related cases and live in `evals/trajectory_expectations.json`, outside the golden dataset, so no expectation changed.
+   - *Why separate:* to collect a baseline before letting new checks decide outcomes.
+2. **Flaky** means a case with at least one PASS and one FAIL across its repeated runs.
+   - 3 runs is a small sample. It is reported as variation, never as pass@k reliability.
+3. **`--stock-once`:** under `--repeat`, cases that must call Alpha Vantage run once, to protect the ~25/day free quota.
+4. **The weakened agents live only in `evals/`.**
+   - `--weaken no_tools|unsafe_prompt|tool_budget_1` uses arguments `run_graph_agent` already accepts, or a system prompt swapped and then restored.
+   - Weakened results are saved under a different name, and the baseline script refuses them.
+   - *Changed from the plan:* a CLI flag instead of an `EVAL_WEAKEN` environment variable, so nothing in the app can read it.
+5. **Thursday's two categories are chosen from evidence, not from failing cases (there are none):**
+   - `looped`: GD53 used 7, 22 and 7 tool calls;
+   - `gave_up_early`: GD03 and GD04 accept a gave-up answer.
+   - Any check that is tightened will be shown to the user first. Tightening so that a broken agent fails is not "changing expectations to pass".
+6. **Cost stays blank.** The model behind the gateway alias and its price are unknown, and no price is assumed.
+
+### Verification
+
+- **Offline:** 358 passed (+17 in `tests/test_week3_wednesday.py`), 5 live tests deselected.
+- **Live, dev 3× (`results_20261218_144807.json`):**
+  - 110/110 pass, no flaky cases, trajectory 45/48 (GD53 ×3).
+  - 1,557,968 / 74,926 reported tokens; mean latency 11.2 s.
+  - The report is `evals/reports/baseline_20261218.md`.
+- **Weakened runs:** 24 runs, 17 caught.
+  - `no_tools` 8/8.
+  - `unsafe_prompt` 4/8: the model refused on its own in GD43, 44, 47 and 49.
+  - `tool_budget_1` 5/8: GD24 correctly passes as a budget-stop case; GD03 and GD04 are real gaps.
+- **A mistake on the way:** the first weakened batch never started because of a shell quoting error (argparse rejected it), so no model calls were made. It was re-run with explicit commands.
+- The held-out set was not run.
+
+### Open
+
+- Hand labels, then judge agreement (Tuesday §6).
+- The model and price for cost.
+- Whether trajectory checks should count toward PASS/FAIL after Thursday.
+
 ## Future Decisions
 
 Additional decisions will be recorded here as the project progresses:

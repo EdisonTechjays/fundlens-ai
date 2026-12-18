@@ -380,6 +380,9 @@ LOG_FORMAT=json .venv/bin/python backend/src/main.py --verbose "What is the late
 .venv/bin/python evals/run_evals.py --split heldout  # held-out split (15 cases): run once, at the end of the week
 .venv/bin/python evals/run_evals.py --ids GD03,GD14  # run exactly these cases (warns on held-out ones)
 .venv/bin/python evals/run_evals.py --ids GD09 --repeat 3   # run each selected case 3 times (1-10)
+.venv/bin/python evals/run_evals.py --repeat 3 --stock-once  # 3x dev run; Alpha Vantage cases once (quota)
+.venv/bin/python evals/run_evals.py --weaken no_tools --ids GD03,GD05   # deliberately broken agent: the checks must go red
+.venv/bin/python evals/baseline.py --results traces/evals/results_<ts>.json   # baseline report -> evals/reports/
 ```
 
 `--repeat N` scores every run separately. It reports each case's pass count, latency (mean, median, min, max) and token usage, but tokens only when subAPI reported them for every run. Since Day 4 it also shows, per case, the model and tool calls (a range when runs differ), mean input/output tokens, cache hits, retries, grounding counts and how many distinct tool sequences the runs used. Every result in the JSON has a `metrics` block copied from the trace summary. **Each repeat is a full live run:** it uses N times the model usage and provider quota, so select cases with `--ids`. Without `--repeat`, the output is unchanged.
@@ -389,6 +392,11 @@ LOG_FORMAT=json .venv/bin/python backend/src/main.py --verbose "What is the late
   - Cases GD29–GD53 were added: edge cases, adversarial and unsafe requests, and a forced context-compaction case.
   - Every case is labelled with a `failure_category`, quality `dimensions` and a `split` (`dev` / `heldout`).
   - The summary prints pass counts per failure category and per dimension.
+  - Wednesday:
+    - trajectory checks (tool-call count, repeated calls, tool order), reported apart from PASS/FAIL;
+    - flaky-case detection under `--repeat`;
+    - `--weaken` modes that prove the checks can fail;
+    - `evals/baseline.py` for the baseline report.
 - **Week 2 added GD16–GD28** (GD01–GD15 unchanged): reversed and future date ranges, a very old start date, an NSE request, an unknown stock symbol, a renamed fund, a Direct-plan request, a 5-fund comparison (the tool takes at most 4), an out-of-scope question, a buy/sell advice request, and three harness stops simulated through `env` overrides: a 5,000-token budget (`expected_status: budget_exceeded`), a 1-call tool limit, and a 3-second deadline (`expected_status: timeout`).
 - **No NAVs or prices are hardcoded.** `evals/checks.py` compares the answer with the values the tools actually returned in that run (numbers are comma- and format-normalised, and dates are accepted in several formats). It also checks that scheme codes came from search results.
 - **Outcomes:**
