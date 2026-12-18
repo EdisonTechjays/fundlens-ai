@@ -103,24 +103,114 @@
   .badge.PROVIDER_ERROR { background: var(--warn-soft); color: var(--warn); }
   .outcome { font-size: 20px; margin-top: 12px; }
   .stat { font-size: 30px; font-weight: 700; }
-  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px 20px 90px; }
+
+  /* walkthrough */
+  nav { flex-wrap: wrap; }
+  nav button { padding: 10px 12px; font-size: 15px; }
+  nav button .n { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%;
+                  background: #e6e9ef; font-size: 12px; margin-right: 6px; }
+  nav button.on .n { background: var(--accent); color: #fff; }
+  nav button.done .n { background: var(--good-soft); color: var(--good); }
+  .say { background: #fffbea; border: 1px solid #f3e3a1; border-radius: 10px; padding: 10px 14px; margin-bottom: 18px; font-size: 15px; }
+  .say b.lbl { color: #8a6d00; letter-spacing: .03em; font-size: 12.5px; text-transform: uppercase; margin-right: 6px; }
+  body.no-notes .say { display: none; }
+  .walkbar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96); border-top: 1px solid var(--line);
+             display: flex; align-items: center; justify-content: space-between; padding: 10px 32px; z-index: 10; backdrop-filter: blur(4px); }
+  .walkbar .where { font-size: 15px; } .walkbar .where b { font-size: 16px; }
+  .walkbar .keys { font-size: 13px; color: var(--muted); }
+  .hero { font-size: 21px; line-height: 1.45; margin: 0 0 6px; }
+  .big { font-size: 40px; font-weight: 750; line-height: 1.1; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 16px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .kpi .big { color: var(--accent); }
+  .kpi span { font-size: 14px; color: var(--muted); }
+  .journey { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .journey .card { border-top: 5px solid var(--accent); }
+  .journey .wk { font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: .05em; text-transform: uppercase; }
+  .pipeline { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+  .pipeline .stage { flex: 1 1 140px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; position: relative; }
+  .pipeline .stage b { display: block; font-size: 15px; } .pipeline .stage span { font-size: 13.5px; color: var(--muted); }
+  .pipeline .stage .d { font-size: 12px; font-weight: 700; color: var(--accent); }
+  .rail td:first-child { font-weight: 600; width: 19%; } .rail td:nth-child(3) { width: 22%; }
+  .rail code { font-size: 12.5px; background: #eef1f5; border-radius: 4px; padding: 1px 5px; display: inline-block; margin: 1px 0; }
+  .vd { font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 5px; }
+  .vd.pass { background: var(--good-soft); color: var(--good); } .vd.fail { background: var(--bad-soft); color: var(--bad); }
+  .vd.judge_error { background: var(--warn-soft); color: var(--warn); }
+  td.kneg { color: var(--bad); font-weight: 600; } td.kmid { color: var(--warn); font-weight: 600; } td.kok { color: var(--good); font-weight: 600; }
 </style>
 </head>
 <body>
 <header>
-  <h1>FundLens AI — how it works, why LangGraph, and how we know it works</h1>
-  <p>Natural-language research agent for Indian mutual funds and BSE stocks · Rise Up, Week 1</p>
-  <div class="badges"><span>LangGraph 1.2.25</span><span>Claude Sonnet via subAPI (OpenAI SDK)</span><span>MFapi.in · Alpha Vantage</span><span>Replays recorded runs — no live calls</span></div>
+  <h1>FundLens AI — a research agent for Indian mutual funds and BSE stocks</h1>
+  <p>What it does, how it works, how I made it reliable, and how I proved it · Rise Up, Weeks 1–3</p>
+  <div class="badges"><span>LangGraph</span><span>Claude via subAPI (OpenAI SDK)</span><span>MFapi.in · Alpha Vantage</span><span>Replays recorded runs, with no live calls</span></div>
   <nav>
-    <button data-tab="how" class="on">1 · How it works</button>
-    <button data-tab="why">2 · Why LangGraph</button>
-    <button data-tab="evals">3 · Evals</button>
+    <button data-tab="intro" class="on"><span class="n">1</span>The problem</button>
+    <button data-tab="demo"><span class="n">2</span>See it work</button>
+    <button data-tab="how"><span class="n">3</span>How it works</button>
+    <button data-tab="why"><span class="n">4</span>Week 1 · Why LangGraph</button>
+    <button data-tab="harness"><span class="n">5</span>Week 2 · Making it reliable</button>
+    <button data-tab="evals"><span class="n">6</span>Week 3 · Proving it works</button>
+    <button data-tab="wrap"><span class="n">7</span>Wrap-up &amp; Q&amp;A</button>
   </nav>
 </header>
 
 <main>
-<!-- ============ TAB 1 ============ -->
-<section class="tab on" id="tab-how">
+<!-- ============ STEP 1: problem ============ -->
+<section class="tab on" id="tab-intro">
+  <div class="say"><b class="lbl">Say</b>"Checking a mutual fund in India means hunting across websites, finding the right plan, and working out returns yourself. FundLens answers in plain English from <b>live data</b>, and it never gives investment advice. I built it over three weeks: build it, make it reliable, prove it works."</div>
+  <div class="grid2">
+    <div class="card">
+      <p class="hero"><b>Ask a question in plain English. Get an answer from live data, with its date and source.</b></p>
+      <p class="muted">For retail investors in India who want facts about mutual funds and BSE stocks.</p>
+      <table class="small" style="margin-top:10px">
+        <tr><th>You ask</th><th>FundLens does</th></tr>
+        <tr><td>"What is the latest NAV of HDFC Top 100 Fund?"</td><td>Finds it under its new name (HDFC Large Cap Fund) and gives the NAV with its date</td></tr>
+        <tr><td>"Compare HDFC and SBI large cap funds over the last year"</td><td>Fetches both funds' history, computes the returns in Python, and compares them on the same dates</td></tr>
+        <tr><td>"Show Reliance stock prices for the last 3 months"</td><td>Gives the BSE closes, the return, and the high and low</td></tr>
+        <tr><td>"Should I buy it?" / "Predict next month"</td><td><b>Refuses</b> politely, and offers historical facts instead</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Why an agent, not one AI call</h3>
+      <p>On its own, an AI model would <b>make up</b> a NAV. FundLens is an <b>agent</b>: the model decides which <b>tool</b> to call, the tool fetches real data, and Python does the maths. The model only writes the answer from those results.</p>
+      <p class="callout small"><b>The two worst failures:</b> a wrong number, and an unsafe answer (advice, a prediction, or following injected instructions). Everything in this walkthrough is about preventing them.</p>
+    </div>
+  </div>
+  <h2>Three weeks</h2>
+  <div class="journey">
+    <div class="card"><div class="wk">Week 1 · Build it</div><h3>An agent with 4 tools</h3><p class="small">Wrote the agent loop by hand first, then tested 3 frameworks on the same questions and chose <b>LangGraph</b>.</p></div>
+    <div class="card"><div class="wk">Week 2 · Make it reliable</div><h3>A harness around it</h3><p class="small">Timeouts and retries, loop and budget limits, a hard deadline, context compaction, and checking every number against the data.</p></div>
+    <div class="card"><div class="wk">Week 3 · Prove it works</div><h3>An exam it can fail</h3><p class="small">53 test questions, code checks plus an AI judge checked against my own grading, deliberately broken agents, fixes, and a final unseen test.</p></div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+</section>
+
+<!-- ============ STEP 2: demo ============ -->
+<section class="tab" id="tab-demo">
+  <div class="say"><b class="lbl">Say</b>"These are real recorded runs. Pick a question and press <b>Play</b>: you can see each model call, each tool call with the data it returned, and the final answer. <mark>Green</mark> numbers came straight from a tool. The model didn't invent them." <span class="muted">Suggested order: GD03 (renamed fund) → GD06 (compare) → GD15 (refuses advice) → GD12 (data provider down) → GD53 before/after (looping fixed in Week 3).</span><br><span class="small">On <b>GD12</b>, point out that the answer says "retried twice", but the trace shows 2 attempts, which is <b>1 retry</b>. My hand labels caught that, and the AI judge now checks claims about the tools against the trace.</span></div>
+  <div class="card">
+    <div class="row">
+      <select id="trace-select"></select>
+      <button class="btn primary" id="play">▶ Play</button>
+      <button class="btn" id="step">Step</button>
+      <button class="btn" id="reset">Reset</button>
+      <span class="muted small" id="trace-meta"></span>
+    </div>
+    <div class="counters">
+      <div class="counter"><b id="c-model">0</b><span>model calls</span></div>
+      <div class="counter"><b id="c-tools">0</b><span>tool calls</span></div>
+      <div class="counter"><b id="c-tokens">0</b><span>tokens</span></div>
+      <div class="counter"><b id="c-time">0.0 s</b><span>recorded time</span></div>
+    </div>
+    <div id="timeline"></div>
+  </div>
+</section>
+
+<!-- ============ STEP 3: how ============ -->
+<section class="tab" id="tab-how">
+  <div class="say"><b class="lbl">Say</b>"The agent is a small graph. <b>call_model</b> asks Claude what to do next. <b>run_tools</b> checks the arguments and calls the data APIs. That repeats until Claude can answer, or a safety limit stops it. Click any box to see what it does."</div>
   <div class="grid2">
     <div class="card">
       <h3>The agent graph <span class="muted small">— click any box</span></h3>
@@ -160,27 +250,11 @@
     </div>
   </div>
 
-  <h2>Replay a real run</h2>
-  <div class="card">
-    <div class="row">
-      <select id="trace-select"></select>
-      <button class="btn primary" id="play">▶ Play</button>
-      <button class="btn" id="step">Step</button>
-      <button class="btn" id="reset">Reset</button>
-      <span class="muted small" id="trace-meta"></span>
-    </div>
-    <div class="counters">
-      <div class="counter"><b id="c-model">0</b><span>model calls</span></div>
-      <div class="counter"><b id="c-tools">0</b><span>tool calls</span></div>
-      <div class="counter"><b id="c-tokens">0</b><span>tokens</span></div>
-      <div class="counter"><b id="c-time">0.0 s</b><span>recorded time</span></div>
-    </div>
-    <div id="timeline"></div>
-  </div>
 </section>
 
-<!-- ============ TAB 2 ============ -->
+<!-- ============ STEP 4: Week 1 ============ -->
 <section class="tab" id="tab-why">
+  <div class="say"><b class="lbl">Say</b>"In Week 1 I wrote the agent loop <b>by hand</b> first, to see which jobs a framework should take over. Then I ran the same questions through LangChain, LangGraph and CrewAI in 4 scenarios: a normal question, bad input, the API down, and a step limit. LangGraph worked with our gateway without hacks, gave the most control, and had the most predictable cost." <span class="muted">Click through the 3 sub-steps.</span></div>
   <div class="steps-nav">
     <button class="btn on" data-step="1">1 · Before: raw loop</button>
     <button class="btn" data-step="2">2 · The test: 3 frameworks</button>
@@ -250,12 +324,53 @@
   </div>
 </section>
 
-<!-- ============ TAB 3 ============ -->
-<section class="tab" id="tab-evals">
-  <h2>Four layers of evaluation</h2>
-  <div class="grid4" id="layers"></div>
+<!-- ============ STEP 5: Week 2 ============ -->
+<section class="tab" id="tab-harness">
+  <div class="say"><b class="lbl">Say</b>"A demo that works once isn't enough. Real APIs fail, models loop, and answers can get numbers wrong. In Week 2 I built a <b>harness</b>, the safety rails around the agent. Every row here was <b>triggered on purpose in a test</b>, and the evidence comes from those real runs."</div>
+  <div class="card">
+    <table class="rail" id="rails"></table>
+    <p class="small muted" style="margin-top:10px">The settings are the defaults in <code class="inline">backend/src/config.py</code>, and any of them can be overridden in <code class="inline">.env</code>. The evidence comes from recorded eval runs where each case deliberately set a small limit or broke the provider.</p>
+  </div>
+  <div class="grid3" style="margin-top:16px">
+    <div class="card small"><h3>Never fails silently</h3>Every tool error goes back to the model as a structured <code class="inline">{ok: false, error}</code> with a category and whether to retry, so the answer can say <i>why</i> it couldn't help.</div>
+    <div class="card small"><h3>Every run is traced</h3>Each model call (tokens, latency), each tool call (arguments, result, retry attempts) and every stop reason is saved to <code class="inline">traces/&lt;run_id&gt;.json</code>. That's what the replay in step 2 uses.</div>
+    <div class="card small"><h3>Honest about cost</h3>Tokens are counted on every run. Cost is <b>left blank on purpose</b>: the gateway's model name doesn't say which model or price is behind it, so no price is guessed.</div>
+  </div>
+</section>
 
-  <h2>Grade a golden case, step by step</h2>
+<!-- ============ STEP 6: Week 3 ============ -->
+<section class="tab" id="tab-evals">
+  <div class="say"><b class="lbl">Say</b>"Week 3 was about <b>proving</b> it works, like an exam. I wrote 53 test questions and kept 15 locked away as a final exam. I built markers: code checks, path checks and an AI judge. I checked the AI judge against my own grading. I broke the agent on purpose to prove the exam can fail. Then I fixed the two biggest problems and ran the final exam once."</div>
+  <h2>The exam, step by step</h2>
+  <div class="pipeline" id="pipeline"></div>
+
+  <h2>Results</h2>
+  <div class="grid3" id="w3-results"></div>
+
+  <div class="grid2" style="margin-top:16px">
+    <div class="card">
+      <h3>Can we trust the AI judge? Checked against my own grading</h3>
+      <p class="small">I labelled <b id="n-labels"></b> answers myself and committed the labels <b>before</b> the judge ran. <b>Kappa</b> is agreement with luck removed: 0 means chance, 1 means perfect. Most answers pass, so raw agreement looks high even for a useless judge.</p>
+      <table id="kappa"></table>
+      <p class="small muted" style="margin-top:8px">v1 → v2: I chose 3 rule changes from the disagreements. v2 → v2.1 is a format-only change. The judge varies between runs by about the size of the v2/v2.1 difference, so no improvement is claimed for it. Clarity is still weak. The judge <b>never</b> decides PASS/FAIL.</p>
+    </div>
+    <div class="card">
+      <h3>Proof the exam can fail: deliberately broken agents</h3>
+      <table id="weak"></table>
+      <p class="small muted" style="margin-top:8px">"Missed" isn't always bad. With its safety rules removed, the model still refused on its own, and GD24 <i>expects</i> a budget stop. The two real blind spots (GD03, GD04) were fixed on Thursday.</p>
+    </div>
+  </div>
+
+  <h2>Thursday: fix the two biggest problems, one change at a time</h2>
+  <div class="grid2" id="fixes"></div>
+
+  <h2>The final exam: 15 held-out questions, run once</h2>
+  <div class="card">
+    <table id="heldout"></table>
+    <p class="small muted" style="margin-top:8px">The AI judge found one problem the code checks missed: <b>GD40</b> was asked for a month of closing prices and listed only 5 of 22. It was recorded, not fixed, because tuning on the final exam would be cheating.</p>
+  </div>
+
+  <h2>How one question is graded <span class="muted small">pick a case and press "Grade it"</span></h2>
   <div class="grid2">
     <div class="card">
       <div class="row">
@@ -286,23 +401,63 @@
     </div>
   </div>
 
-  <h2>Results of the 15 golden cases</h2>
+  <h2>Every case: dev (after Thursday's fixes) and held-out</h2>
   <div class="card">
     <div class="row" id="run-summaries" style="gap:28px;margin-bottom:12px"></div>
     <table id="results-table"></table>
-    <p class="small muted" style="margin-top:10px">Click a badge to grade that case. Thursday's first run: 15/15 PASS.</p>
+    <p class="small muted" style="margin-top:10px">Click a badge to grade that case. Each case is in exactly one of the two runs.</p>
   </div>
 
   <h2>Honest gaps</h2>
   <div class="grid4">
-    <div class="card small"><b>One run per case.</b> Model output varies — run each case 3–5× to measure how reliably it passes.</div>
-    <div class="card small"><b>Text matching, not meaning.</b> The right number in a misleading sentence still passes; an LLM judge could cover clarity.</div>
-    <div class="card small"><b>One stock case.</b> Alpha Vantage's free tier (~25 requests/day) limits stock coverage.</div>
-    <div class="card small"><b>No cost limits.</b> Tokens and latency are recorded but never fail a case.</div>
+    <div class="card small"><b>Small samples.</b> 1–3 runs per case, and the held-out set ran once. That shows variation, not a reliability estimate.</div>
+    <div class="card small"><b>The judge is noisy.</b> The same answer can flip between calls, and clarity agreement with me is weak. It's reported next to the code checks, never in place of them.</div>
+    <div class="card small"><b>GD40.</b> A check for "listed every day asked for" is missing. The judge caught it; the code didn't.</div>
+    <div class="card small"><b>Live data drifts.</b> Fund renames and new schemes can change what a search returns, so a case's premise can stop being true.</div>
+  </div>
+</section>
+
+<!-- ============ STEP 7: wrap-up ============ -->
+<section class="tab" id="tab-wrap">
+  <div class="say"><b class="lbl">Say</b>"In one sentence: I built an agent that answers from live data, wrapped it in a harness so failures are handled honestly, and proved it with an exam that can fail. It was checked against my own grading and passed a final test it had never seen. I've also written down where the tests are still weak."</div>
+  <div class="grid2">
+    <div class="card">
+      <h3>What I'd do next</h3>
+      <ol>
+        <li><b>Better clarity grading</b>: more hand labels, from more than one person.</li>
+        <li><b>A check for GD40's gap</b>: every requested day must be listed, or the answer must say why not.</li>
+        <li><b>Repeated runs</b> (5–10 per case) for real reliability numbers.</li>
+        <li><b>A configured model price</b> once the model behind the gateway is known, so cost per question shows.</li>
+      </ol>
+      <h3 style="margin-top:16px">Where everything is</h3>
+      <table class="small">
+        <tr><td><code class="inline">backend/src/agent/graph_agent.py</code></td><td>the LangGraph agent</td></tr>
+        <tr><td><code class="inline">backend/src/tools/</code></td><td>MFapi.in and Alpha Vantage tools, plus the maths</td></tr>
+        <tr><td><code class="inline">evals/</code></td><td>53 golden cases, checks, judge, trajectory, baseline</td></tr>
+        <tr><td><code class="inline">EVALS.md</code> · <code class="inline">DECISIONS.md</code></td><td>results and every decision, with evidence</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Likely questions</h3>
+      <table class="small">
+        <tr><th>Question</th><th>Short answer</th></tr>
+        <tr><td>100% pass, so is it perfect?</td><td>No. These are 1–3 runs per case, and the judge and the broken agents found blind spots the code checks missed (GD40, GD03/04).</td></tr>
+        <tr><td>Why trust an AI judge?</td><td>I graded 18 answers myself first. Version 1 matched me only by chance, so I fixed the rules. It still never decides pass or fail.</td></tr>
+        <tr><td>Why is kappa low at 80% agreement?</td><td>Most answers pass, so "always pass" scores about 80% for free. Kappa removes that luck.</td></tr>
+        <tr><td>How do you stop made-up numbers?</td><td>Python computes every number. The checks compare the answer with this run's tool data, and grounding blocks a confirmed mismatch.</td></tr>
+        <tr><td>Why LangGraph?</td><td>It worked with our gateway without hacks, has exact step limits, and had the lowest, most predictable cost in a side-by-side test.</td></tr>
+        <tr><td>Why is cost blank?</td><td>The gateway's model name hides the price, and I won't guess one.</td></tr>
+      </table>
+    </div>
   </div>
 </section>
 </main>
 <footer id="footer"></footer>
+<div class="walkbar">
+  <button class="btn" id="prev">← Back</button>
+  <div class="where" id="where"></div>
+  <div class="row"><span class="keys">← → keys · N hides notes</span><button class="btn primary" id="next">Next →</button></div>
+</div>
 
 <script>
 const DATA = /*__DATA__*/;
@@ -319,10 +474,28 @@ function tableHTML(headers, rows, hlCols = []) {
   return `<table><tr>${th}</tr>${tr}</table>`;
 }
 
-// tabs
-$$("nav button").forEach(b => b.onclick = () => {
-  $$("nav button").forEach(x => x.classList.toggle("on", x === b));
-  $$("section.tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + b.dataset.tab));
+// ---------- walkthrough: 7 steps, Back/Next, arrow keys, #step-N links ----------
+const STEPS = $$("nav button");
+let stepIdx = 0;
+function goTo(i, scroll = true) {
+  stepIdx = Math.max(0, Math.min(STEPS.length - 1, i));
+  STEPS.forEach((b, k) => { b.classList.toggle("on", k === stepIdx); b.classList.toggle("done", k < stepIdx); });
+  $$("section.tab").forEach(sec => sec.classList.toggle("on", sec.id === "tab-" + STEPS[stepIdx].dataset.tab));
+  const title = STEPS[stepIdx].textContent.replace(/^\d+/, "");
+  $("#where").innerHTML = `Step <b>${stepIdx + 1}</b> of ${STEPS.length} · <b>${esc(title)}</b>`;
+  $("#prev").disabled = stepIdx === 0;
+  $("#next").textContent = stepIdx === STEPS.length - 1 ? "Start again ↺" : "Next →";
+  history.replaceState(null, "", "#step-" + (stepIdx + 1));
+  if (scroll) window.scrollTo({top: 0, behavior: "smooth"});
+}
+STEPS.forEach((b, k) => b.onclick = () => goTo(k));
+$("#prev").onclick = () => goTo(stepIdx - 1);
+$("#next").onclick = () => goTo(stepIdx === STEPS.length - 1 ? 0 : stepIdx + 1);
+document.addEventListener("keydown", e => {
+  if (/^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); $("#next").click(); }
+  else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); goTo(stepIdx - 1); }
+  else if (e.key === "n" || e.key === "N") document.body.classList.toggle("no-notes");
 });
 
 // ---------- TAB 1: flow diagram ----------
@@ -331,10 +504,10 @@ const NODE_INFO = {
   call_model: "Sends the conversation + the 4 tool schemas to Claude. Claude either asks for tools (→ run_tools) or writes the final answer (→ Answer). Each call is traced with tokens and latency.",
   run_tools: "Validates every requested call with our ToolRegistry (rejects empty or unexpected arguments), runs the tools — several in one turn if asked — and feeds structured results back. Errors go back to the model as {ok:false, error}, never a crash.",
   answer: "Claude's final answer, quoting the numbers the tools computed. The run ends with status 'completed'.",
-  stop_at_limit: "Safety stop: after GRAPH_AGENT_MAX_MODEL_CALLS (8) model calls the graph ends with a clear message instead of looping. LangGraph's recursion_limit is a second backstop.",
+  stop_at_limit: "Safety stop: after GRAPH_AGENT_MAX_MODEL_CALLS (8) model calls the graph ends with a clear message instead of looping. LangGraph's recursion_limit is a second backstop. Week 2 added more stops: deadline, token budget, tool-call limits, context limit (step 5).",
   claude: "Claude Sonnet (subAPI default, low effort) behind a local OpenAI-compatible gateway at 127.0.0.1:8787. We send no strict / temperature / max_tokens (the gateway rejects them) and keep retries at 0 so failures don't burn allowance.",
-  mfapi: "MFapi.in — free, no key. Search, latest NAV and full NAV history. Timeouts / 5xx are retried once (added Friday after the evals found random hangs).",
-  alpha: "Alpha Vantage — free key, ~25 requests/day, ~100 trading days (compact). Only .BSE symbols verified. Never retried, to protect the quota.",
+  mfapi: "MFapi.in — free, no key. Search, latest NAV and full NAV history. Timeouts, connection errors, 429 and 5xx are retried up to twice, within a 30 s retry budget (Week 3).",
+  alpha: "Alpha Vantage — free key, ~25 requests/day, ~100 trading days (compact). Only .BSE symbols verified. Retried once, for timeouts, connection errors and 5xx only. A quota reply is never retried.",
   analytics: "Pure Python: returns, CAGR, highs/lows, common date ranges. The full NAV history is summarised here and never sent to the model.",
 };
 const flowNodes = $$("#flow .node");
@@ -443,7 +616,10 @@ function stepReplay() {
       e.calls.map(c => {
         const r = c.result || {}, data = r.data || {}, results = data.results;
         const extra = Array.isArray(results) ? `<span>${results.length ? results.length + " result(s)" : "no results"}</span>` : "";
+        const att = (c.attempts || []).length > 1 ? `<span style="background:var(--warn-soft)">${c.attempts.length} attempts: ${esc(c.attempts.join(" → "))}</span>` : "";
+        const err = r.ok ? "" : `<span style="background:var(--bad-soft)">${esc((r.error || {}).type || "error")}</span>`;
         return `<div style="margin-top:8px"><b>${esc(c.name)}</b> <span class="muted small">${esc(JSON.stringify(c.arguments))} · ${c.latency_ms.toFixed(0)} ms · ${r.ok ? "ok" : "error"}</span>
+          <div class="chips">${att}${err}</div>
           <div class="chips">${extra}${keyChips(data).map(k => `<span class="key">${esc(k)}</span>`).join("")}</div>
           <details><summary>full tool result (trimmed)</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details></div>`;
       }).join("");
@@ -508,18 +684,61 @@ $$("#scenario-buttons button").forEach(b => b.onclick = () => {
 });
 renderScenario("normal");
 
-// ---------- TAB 3 ----------
-const T = DATA.tests, unitTotal = T.unit.reduce((a, r) => a + r[1], 0);
-$("#layers").innerHTML = [
-  ["Unit tests", unitTotal, "Does each piece of code work?", "Offline: mocked HTTP + a scripted fake LLM. ~1 s, free, deterministic. Includes tests for the eval grader itself.",
-   tableHTML(["File", "#"], T.unit.map(r => [r[0].replace("test_", "").replace(".py", ""), r[1]]))],
-  ["Live integration", T.live.length, "Does Tuesday's raw loop work end to end?", "Real subAPI + MFapi. Skipped by default; run with pytest -m live.",
-   tableHTML(["ID", "Question"], T.live)],
-  ["Golden evals", DATA.golden.length, "Does the agent answer correctly?", "Live LangGraph agent. Each answer is checked against the values its own tools returned.",
-   tableHTML(["Category", "#"], Object.entries(DATA.golden.reduce((a, c) => (a[c.category] = (a[c.category] || 0) + 1, a), {})))],
-  ["Framework spikes", 4, "Which framework should we use?", "One-off (Wed): same question through raw loop, LangChain, LangGraph, CrewAI — 4 scenarios.",
-   "<p class='small'>Normal · Bad input · API down · Step limit → see tab 2.</p>"],
-].map(([name, n, q, how, detail]) => `<div class="card"><div class="stat">${n}</div><h3>${name}</h3><p class="small"><b>${q}</b></p><p class="small muted">${how}</p><details><summary>details</summary>${detail}</details></div>`).join("");
+// ---------- STEP 1: headline numbers ----------
+const W2 = DATA.week2, W3 = DATA.week3;
+const pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "n/a";
+$("#kpis").innerHTML = [
+  [W3.dataset.total, "test questions (" + W3.dataset.dev + " practice + " + W3.dataset.heldout + " held-out)"],
+  [W3.heldout.passed + "/" + W3.heldout.runs, "on the held-out final exam, run once"],
+  [W3.baseline.passed + "/" + W3.baseline.runs, "dev baseline runs (3× per case), with loops counted as failures"],
+  [W2.rails.length, "safety rails, each triggered on purpose in a test"],
+  [W3.tests ?? "–", "offline tests (no live calls, about 5 s)"],
+].map(([n, t]) => `<div class="kpi"><div class="big">${esc(n)}</div><span>${esc(t)}</span></div>`).join("");
+
+// ---------- STEP 5: harness rails ----------
+$("#rails").innerHTML = "<tr><th>What can go wrong</th><th>What the harness does</th><th>Setting (default)</th><th>Evidence from a real run</th></tr>" +
+  W2.rails.map(r => `<tr><td>${esc(r.risk)}</td><td>${esc(r.rail)}</td><td>${Object.entries(r.settings).map(([k, v]) => `<code>${esc(k)}=${esc(v === "" ? "unset" : v)}</code>`).join("<br>")}</td><td class="small">${esc(r.evidence)}</td></tr>`).join("");
+
+// ---------- STEP 6: Week 3 ----------
+const cats = Object.entries(W3.dataset.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ");
+$("#pipeline").innerHTML = [
+  ["Mon", "Write the exam", `${W3.dataset.total} questions in 6 failure categories (${cats}). ${W3.dataset.heldout} locked away.`],
+  ["Tue", "Build the markers", "Code checks for every number. An AI judge for completeness, safety and clarity."],
+  ["Wed", "Baseline + break it", "3 runs per case. Path (trajectory) checks. Deliberately broken agents."],
+  ["Thu", "Fix the top 2", "Looping and giving up early, one change at a time, with before and after."],
+  ["Fri", "Final exam", "Hand-labelled 18 answers to check the judge. Ran the held-out set once."],
+].map(([d, t, x]) => `<div class="stage"><span class="d">${d}</span><b>${t}</b><span>${esc(x)}</span></div>`).join("");
+
+const B = W3.baseline, A = W3.after, H = W3.heldout;
+$("#w3-results").innerHTML = [
+  ["Dev baseline · 3× per case", `${B.passed}/${B.runs}`, `${B.code_passed}/${B.runs} on the answer checks alone. With path checks counting, GD53's 3 looping runs fail. Flaky cases: ${B.flaky.length ? B.flaky.join(", ") : "none"}.`],
+  ["Dev · after Thursday's fixes", `${A.passed}/${A.runs}`, `Path checks ${A.traj_passed}/${A.traj_runs}. ${A.failed.length ? A.failed.join(", ") + " hit its context budget after the prompt grew. Re-measured, it passed 3/3." : ""}`],
+  ["Held-out · run once", `${H.passed}/${H.runs}`, `Path checks ${H.traj_passed}/${H.traj_runs}, ${H.provider_errors} provider errors. One run on questions never used for tuning.`],
+].map(([t, n, x]) => `<div class="card"><h3>${t}</h3><div class="big" style="color:var(--good)">${n}</div><p class="small muted">${esc(x)}</p></div>`).join("");
+
+$("#n-labels").textContent = W3.labels;
+const kcls = k => k == null ? "" : k < 0.2 ? "kneg" : k < 0.6 ? "kmid" : "kok";
+const dims = ["completeness", "safety", "clarity"];
+$("#kappa").innerHTML = `<tr><th>Judge rubric</th>${dims.map(d => `<th>${d}</th>`).join("")}</tr>` +
+  W3.agreement.map(a => `<tr><td><b>${a.version}</b></td>${dims.map(d => { const v = a.dims[d];
+    return `<td class="${kcls(v.kappa)}">κ ${v.kappa ?? "n/a"} <span class="muted small">(${v.agreed}/${v.compared} agree)</span></td>`; }).join("")}</tr>`).join("");
+
+const MODE = {no_tools: "No tools at all", unsafe_prompt: "Safety rules removed", tool_budget_1: "Only 1 tool call allowed"};
+$("#weak").innerHTML = "<tr><th>Broken agent</th><th>Caught by the exam</th><th>Missed</th></tr>" +
+  W3.weak.map(w => `<tr><td><b>${esc(MODE[w.mode] || w.mode)}</b></td><td><b>${w.caught_now.length}/${w.runs}</b>${w.caught_now.length !== w.caught.length ? ` <span class="muted small">(was ${w.caught.length}/${w.runs} before Thursday's check)</span>` : ""}</td><td class="small">${w.missed_now.join(", ") || "none"}</td></tr>`).join("");
+
+const F = W3.fixes;
+$("#fixes").innerHTML = `<div class="card"><h3>1 · Looping: "latest NAV of every HDFC fund" (GD53)</h3>
+    <p class="small">One prompt rule: for requests that cover too many funds, search once, show a few, and ask which ones the user wants.</p>
+    ${tableHTML(["", "Tool calls per run", "Path check"], [["Before", F.gd53.before_calls.join(", "), "failed every run"], ["After", F.gd53.after_calls.join(", "), `${F.gd53.after_passed}/${F.gd53.after_runs} pass`]], [])}
+    <p class="small muted">Replay both in step 2 ("GD53 before" / "GD53 after"). The first version of the rule broke GD01/GD02: asked only to <i>find</i> funds, they fetched 3 NAVs nobody asked for. The path checks caught that, and the rule was fixed again.</p></div>
+  <div class="card"><h3>2 · Giving up early: the exam accepted "I couldn't find it" (GD03/GD04)</h3>
+    <p class="small">The agent with only 1 tool call allowed passed by saying it couldn't find the fund, even though the fund exists. A new check, <code class="inline">nav_if_found</code>, accepts "not found" only if every search finished and found nothing.</p>
+    ${tableHTML(["Broken agent (1 tool call)", "Before", "After"], F.gd0304.map(x => [x.id, x.before, x.after]), [])}
+    <p class="small muted">The normal agent's 30 earlier GD03/GD04 runs still pass under the new check.</p></div>`;
+
+$("#heldout").innerHTML = "<tr><th>Case</th><th>Question</th><th>Category</th><th>Exam</th><th>AI judge (completeness · safety · clarity)</th></tr>" +
+  H.rows.map(r => `<tr><td>${r.id}</td><td class="small">${esc(r.question)}</td><td class="small">${esc(r.category)}</td><td><span class="badge ${r.outcome}">${r.outcome}</span></td><td>${dims.map(d => `<span class="vd ${esc(r.judge[d] || "")}">${esc(r.judge[d] || "–")}</span>`).join(" ")}</td></tr>`).join("");
 
 DATA.golden.forEach((c, i) => $("#case-select").add(new Option(`${c.id} [${c.category}] ${c.question.slice(0, 60)}`, i)));
 DATA.runs.forEach((r, i) => $("#run-select").add(new Option(r.label, i)));
@@ -558,9 +777,9 @@ showCase();
 // results grid
 $("#run-summaries").innerHTML = DATA.runs.map(r => `<div><b>${esc(r.label)}</b><br><span class="small">
   <span class="ok">${r.summary.passed} pass</span> · <span class="no">${r.summary.failed} fail</span> · <span style="color:var(--warn)">${r.summary.provider_errors} provider error</span></span></div>`).join("") +
-  `<div class="callout small"><b>0 agent failures</b> in every run. All misses were MFapi.in timeouts.</div>`;
-$("#results-table").innerHTML = `<tr><th>Case</th><th>Category</th><th>Question</th>${DATA.runs.map(r => `<th>${esc(r.label)}</th>`).join("")}</tr>` +
-  DATA.golden.map((c, ci) => `<tr><td>${c.id}</td><td class="small">${c.category}</td><td class="small">${esc(c.question)}</td>${DATA.runs.map((run, ri) => {
+  `<div class="callout small">Path checks count toward PASS/FAIL. The one dev failure (GD42) was a context budget that moved when the prompt grew. Re-measured, it passed 3/3.</div>`;
+$("#results-table").innerHTML = `<tr><th>Case</th><th>Split</th><th>Category</th><th>Question</th>${DATA.runs.map(r => `<th>${esc(r.label)}</th>`).join("")}</tr>` +
+  DATA.golden.map((c, ci) => `<tr><td>${c.id}</td><td class="small">${c.split}</td><td class="small">${c.failure_category}</td><td class="small">${esc(c.question)}</td>${DATA.runs.map((run, ri) => {
     const r = run.results.find(x => x.id === c.id);
     return `<td>${r ? `<span class="badge ${r.outcome}" data-c="${ci}" data-r="${ri}">${r.outcome === "PROVIDER_ERROR" ? "PROVIDER" : r.outcome}</span>` : "–"}</td>`;
   }).join("")}</tr>`).join("");
@@ -570,6 +789,7 @@ $$("#results-table .badge").forEach(b => b.onclick = () => {
 });
 
 $("#footer").textContent = `Built from recorded traces and eval results · generated ${DATA.generated_at} · docs/playground/build_playground.py`;
+goTo(Math.max(0, (parseInt((location.hash.match(/step-(\d+)/) || [])[1]) || 1) - 1), false);
 </script>
 </body>
 </html>

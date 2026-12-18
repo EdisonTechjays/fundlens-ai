@@ -209,7 +209,7 @@ The agent framework will be selected after evaluating suitable options based on 
 
 **FundLens AI** answers natural-language questions about Indian mutual funds and BSE stocks. Claude (through the local subAPI gateway) decides which tools to call. Python fetches the data from MFapi.in and Alpha Vantage and computes every number (returns, CAGR, highs and lows, date alignment). Every run produces a trace.
 
-**Presentation playground:** open `docs/playground.html` in a browser. It replays recorded runs and explains the architecture, the framework choice and the evals, offline. Regenerate it after new eval runs with `.venv/bin/python docs/playground/build_playground.py`.
+**Presentation playground:** open `docs/playground.html` in a browser. It's a guided 7-step walkthrough of the whole project: the problem, recorded run replays, how it works, Week 1 (why LangGraph), Week 2 (the harness) and Week 3 (evals). It has Back/Next buttons, arrow keys and talking points (N hides them), and works offline. Every number is computed from the saved results when the page is built. Regenerate it after new eval runs with `.venv/bin/python docs/playground/build_playground.py`.
 
 | Day | Deliverable | Where |
 |---|---|---|
